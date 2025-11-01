@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Model Viewer - Просмотрщик 3D моделей</title>
+    
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24'%3E%3Cpath fill='%23007bff' d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/%3E%3C/svg%3E">
+    
+    <!-- Стили -->
+    <link rel="stylesheet" href="styles/main.css">
+    <link rel="stylesheet" href="styles/components.css">
+    
+    <!-- Three.js и его компоненты -->
+    <script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.158.0/examples/js/loaders/FBXLoader.js"></script>
+    <script src="https://unpkg.com/three@0.158.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <!-- Socket.IO для реального времени -->
+    <script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+    <!-- Заголовок приложения -->
+    <header class="header">
+        <div class="header-content">
+            <div class="logo">
+                <svg width="32" height="32" viewBox="0 0 24 24">
+                    <path fill="currentColor" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                </svg>
+                <h1>3D Model Viewer</h1>
+            </div>
+            
+            <div class="header-actions">
+                <button id="togglePanel" class="btn btn-outline">
+                    <svg width="20" height="20" viewBox="0 0 24 24">
+                        <path fill="currentColor" d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/>
+                    </svg>
+                    Панель
+                </button>
+                
+                <button id="uploadBtn" class="btn btn-primary">
+                    <svg width="20" height="20" viewBox="0 0 24 24">
+                        <path fill="currentColor" d="M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20Z"/>
+                    </svg>
+                    Загрузить модель
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Основной контейнер -->
+    <main class="main-container">
+        
+        <!-- Боковая панель -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <h3>Библиотека моделей</h3>
+                <span class="model-count" id="modelCount">0 моделей</span>
+            </div>
+            
+            <!-- Список моделей -->
+            <div class="models-list" id="modelsList">
+                <div class="empty-state" id="emptyState">
+                    <svg width="64" height="64" viewBox="0 0 24 24">
+                        <path fill="currentColor" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                    </svg>
+                    <h4>Пока нет моделей</h4>
+                    <p>Загрузите свою первую .max модель для начала работы</p>
+                </div>
+            </div>
+            
+            <!-- Статистика -->
+            <div class="sidebar-footer">
+                <div class="stats" id="stats">
+                    <div class="stat-item">
+                        <span class="stat-label">Всего моделей</span>
+                        <span class="stat-value" id="totalModels">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Размер данных</span>
+                        <span class="stat-value" id="totalSize">0 МБ</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 3D просмотрщик -->
+        <section class="viewer-container">
+            <div class="viewer" id="viewer">
+                <!-- Контейнер для Three.js сцены -->
+                <div id="scene-container"></div>
+                
+                <!-- Элементы управления просмотрщиком -->
+                <div class="viewer-controls">
+                    <div class="control-group">
+                        <button id="resetCamera" class="control-btn" title="Сбросить камеру">
+                            <svg width="20" height="20" viewBox="0 0 24 24">
+                                <path fill="currentColor" d="M12,3A4,4 0 0,1 16,7A4,4 0 0,1 12,11A4,4 0 0,1 8,7A4,4 0 0,1 12,3M12,14.2C13.5,14.2 15,14.7 16.4,15.5C17.1,15.9 18,15.2 18,14.3V14A6,6 0 0,0 12,8A6,6 0 0,0 6,14V14.3C6,15.2 6.9,15.9 7.6,15.5C9,14.7 10.5,14.2 12,14.2Z"/>
+                            </svg>
+                        </button>
+                        
+                        <button id="toggleWireframe" class="control-btn" title="Переключить каркас">
+                            <svg width="20" height="20" viewBox="0 0 24 24">
+                                <path fill="currentColor" d="M2,2V4H20V2H2M3,5V7H21V5H3M2,8V10H20V8H2M3,11V13H21V11H3M2,14V16H20V14H2M3,17V19H21V17H3M2,20V22H20V20H2Z"/>
+                            </svg>
+                        </button>
+                        
+                        <button id="toggleGrid" class="control-btn active" title="Показать/скрыть сетку">
+                            <svg width="20" height="20" viewBox="0 0 24 24">
+                                <path fill="currentColor" d="M4,4H20V8H16V12H20V16H16V20H12V16H8V20H4V16H8V12H4V8H8V4H12V8H16V4M6,6V10H10V6H6M14,6V10H18V6H14M6,14V18H10V14H6M14,14V18H18V14H14Z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Информационная панель модели -->
+                <div class="model-info" id="modelInfo" style="display: none;">
+                    <h3 id="currentModelName">Модель не загружена</h3>
+                    <div class="model-details">
+                        <div class="detail-item">
+                            <span class="detail-label">Размер файла:</span>
+                            <span class="detail-value" id="modelSize">-</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Дата загрузки:</span>
+                            <span class="detail-value" id="modelDate">-</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Стартовое состояние -->
+            <div class="welcome-screen" id="welcomeScreen">
+                <div class="welcome-content">
+                    <svg width="128" height="128" viewBox="0 0 24 24">
+                        <path fill="currentColor" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                    </svg>
+                    <h2>Добро пожаловать в 3D Model Viewer</h2>
+                    <p>Загрузите .max файл для автоматической конвертации в .fbx и интерактивного просмотра</p>
+                    <button id="welcomeUploadBtn" class="btn btn-primary btn-large">
+                        <svg width="24" height="24" viewBox="0 0 24 24">
+                            <path fill="currentColor" d="M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20Z"/>
+                        </svg>
+                        Загрузить первую модель
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Модальные окна -->
+    
+    <!-- Модальное окно загрузки -->
+    <div class="modal" id="uploadModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Загрузка 3D модели</h3>
+                <button class="modal-close" id="closeUploadModal">
+                    <svg width="24" height="24" viewBox="0 0 24 24">
+                        <path fill="currentColor" d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/>
+                    </svg>
+                </button>
+            </div>
+            
+            <div class="modal-body">
+                <div class="upload-zone" id="uploadZone">
+                    <input type="file" id="fileInput" accept=".max" style="display: none;">
+                    <div class="upload-content" id="uploadContent">
+                        <svg width="64" height="64" viewBox="0 0 24 24">
+                            <path fill="currentColor" d="M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20Z"/>
+                        </svg>
+                        <h4>Перетащите .max файл сюда</h4>
+                        <p>или</p>
+                        <button class="btn btn-outline" id="browseBtn">Выбрать файл</button>
+                        <small>Максимальный размер: 100 МБ</small>
+                    </div>
+                </div>
+                
+                <!-- Прогресс загрузки -->
+                <div class="upload-progress" id="uploadProgress" style="display: none;">
+                    <div class="progress-info">
+                        <h4 id="progressTitle">Загрузка файла...</h4>
+                        <span id="progressText">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="progressFill"></div>
+                    </div>
+                    <div class="progress-details" id="progressDetails">
+                        <small>Подготовка к загрузке...</small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Модальное окно уведомлений -->
+    <div class="notifications" id="notifications"></div>
+
+    <!-- Скрипты -->
+    <script src="js/api.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/uploader.js"></script>
+    <script src="js/viewer3d.js"></script>
+    <script src="js/models.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>
