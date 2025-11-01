@@ -1,14 +1,30 @@
 /**
  * Основной модуль приложения
- * Координирует работу всех компонентов
+ * Импортирует Three.js и координирует работу всех компонентов
  */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+// Делаем Three.js глобально доступным для совместимости
+window.THREE = THREE;
+window.OrbitControls = OrbitControls;
+window.FBXLoader = FBXLoader;
+
+// Импортируем модули приложения
+import API from './api.js';
+import Notifications from './notifications.js';
+import Uploader from './uploader.js';
+import Viewer3D from './viewer3d.js';
+import ModelsManager from './models.js';
 
 class App {
   constructor() {
     this.isInitialized = false;
     this.components = {};
     this.config = {
-      backendURL: 'http://localhost:6000',
+      backendURL: 'http://localhost:3001',
       frontendURL: 'http://localhost:5000',
       version: '1.0.0'
     };
@@ -78,7 +94,6 @@ class App {
    * Показ сплэш-экрана
    */
   showSplash() {
-    // Можно добавить сплэш-экран если нужен
     console.log('💫 Загрузка интерфейса...');
   }
 
@@ -86,7 +101,6 @@ class App {
    * Скрытие сплэш-экрана
    */
   hideSplash() {
-    // Скрытие сплэш-экрана
     console.log('🎨 Интерфейс готов');
   }
 
@@ -101,76 +115,39 @@ class App {
       throw new Error('Three.js не загружен');
     }
 
-    if (typeof io === 'undefined') {
-      throw new Error('Socket.IO не загружен');
-    }
+    // Инициализируем компоненты
+    this.components.notifications = new Notifications();
+    window.notifications = this.components.notifications;
 
-    // Компоненты инициализируются автоматически через DOMContentLoaded
-    // Ожидаем их готовности
-    await this.waitForComponents();
+    this.components.api = new API();
+    window.api = this.components.api;
+
+    this.components.viewer3d = new Viewer3D();
+    window.viewer3d = this.components.viewer3d;
+
+    this.components.uploader = new Uploader();
+    window.uploader = this.components.uploader;
+
+    this.components.models = new ModelsManager();
+    window.modelsManager = this.components.models;
 
     console.log('✅ Все компоненты инициализированы');
-  }
-
-  /**
-   * Ожидание готовности компонентов
-   */
-  async waitForComponents() {
-    const maxAttempts = 50;
-    let attempts = 0;
-
-    while (attempts < maxAttempts) {
-      if (
-        window.api && 
-        window.notifications && 
-        window.viewer3d && 
-        window.modelsManager && 
-        window.uploader
-      ) {
-        // Дополнительная проверка инициализации 3D просмотрщика
-        if (window.viewer3d.isReady()) {
-          return;
-        }
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 100));
-      attempts++;
-    }
-
-    throw new Error('Не удалось дождаться инициализации всех компонентов');
   }
 
   /**
    * Проверка соединения с сервером
    */
   async checkServerConnection() {
-    if (!window.api) {
-      throw new Error('API модуль не инициализирован');
+    if (!this.components.api) {
+      throw new Error('API компонент не инициализирован');
     }
 
     try {
-      console.log('🌐 Проверка соединения с сервером...');
-      
-      // Пытаемся получить список моделей
-      const response = await window.api.getModels();
-      
-      if (response.success !== undefined) {
-        console.log('✅ Соединение с сервером установлено');
-        return true;
-      }
+      // Пробуем получить список моделей для проверки соединения
+      await this.components.api.getModels();
+      console.log('✅ Соединение с сервером установлено');
     } catch (error) {
-      console.warn('⚠️ Проблемы с соединением с сервером:', error);
-      
-      if (window.notifications) {
-        window.notifications.warning(
-          'Проблемы с соединением',
-          'Проверьте, что бэкенд сервер запущен на порту 6000',
-          8000
-        );
-      }
-      
-      // Не критическая ошибка, продолжаем работу
-      return false;
+      console.warn('⚠️ Нет соединения с сервером. Некоторые функции могут быть недоступны.');
     }
   }
 
@@ -178,94 +155,93 @@ class App {
    * Настройка глобальных обработчиков
    */
   setupGlobalHandlers() {
-    // Обработка ошибок JavaScript
-    window.addEventListener('error', (event) => {
-      console.error('💥 Глобальная ошибка JavaScript:', event.error);
-      this.handleGlobalError(event.error);
-    });
+    // Обработчик ошибок окна
+    window.addEventListener('error', this.handleGlobalError.bind(this));
+    window.addEventListener('unhandledrejection', this.handleUnhandledRejection.bind(this));
 
-    // Обработка необработанных промисов
-    window.addEventListener('unhandledrejection', (event) => {
-      console.error('💥 Необработанный промис:', event.reason);
-      event.preventDefault();
-      this.handleGlobalError(event.reason);
-    });
+    // Обработчик изменения размера окна
+    window.addEventListener('resize', this.handleResize.bind(this));
 
-    // Обработка видимости страницы
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        console.log('📱 Приложение скрыто');
-      } else {
-        console.log('📱 Приложение активно');
-        // Можно обновить данные при возврате
-        if (window.modelsManager) {
-          window.modelsManager.loadModels();
-        }
-      }
-    });
+    // Настройка кнопок интерфейса
+    this.setupUIHandlers();
 
-    // Обработка горячих клавиш
-    this.setupKeyboardShortcuts();
-
-    // Предотвращение случайного обновления страницы при загрузке
-    window.addEventListener('beforeunload', (event) => {
-      if (window.uploader && window.uploader.isCurrentlyUploading()) {
-        event.preventDefault();
-        event.returnValue = 'Идет загрузка файла. Вы уверены, что хотите покинуть страницу?';
-        return event.returnValue;
-      }
-    });
-
-    console.log('⌨️ Глобальные обработчики настроены');
+    console.log('🔧 Глобальные обработчики настроены');
   }
 
   /**
-   * Настройка горячих клавиш
+   * Настройка обработчиков UI
    */
-  setupKeyboardShortcuts() {
-    document.addEventListener('keydown', (event) => {
-      // Не обрабатываем, если фокус в поле ввода
-      if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
-        return;
-      }
-
-      // Ctrl/Cmd + O - Открыть файл
-      if ((event.ctrlKey || event.metaKey) && event.key === 'o') {
-        event.preventDefault();
-        if (window.uploader) {
-          window.uploader.openModal();
+  setupUIHandlers() {
+    // Кнопка переключения панели
+    const togglePanelBtn = document.getElementById('togglePanel');
+    if (togglePanelBtn) {
+      togglePanelBtn.addEventListener('click', () => {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+          sidebar.classList.toggle('hidden');
+          console.log('🔄 Панель переключена');
         }
-      }
+      });
+    }
 
-      // R - Сброс камеры
-      if (event.key === 'r' || event.key === 'R') {
-        if (window.viewer3d) {
-          window.viewer3d.resetCamera();
+    // Кнопки загрузки модели (основная и приветственная)
+    const uploadBtn = document.getElementById('uploadBtn');
+    const welcomeUploadBtn = document.getElementById('welcomeUploadBtn');
+    
+    if (uploadBtn) {
+      uploadBtn.addEventListener('click', () => {
+        if (this.components.uploader) {
+          this.components.uploader.openModal();
         }
-      }
+      });
+    }
 
-      // G - Переключение сетки
-      if (event.key === 'g' || event.key === 'G') {
-        if (window.viewer3d) {
-          window.viewer3d.toggleGrid();
+    if (welcomeUploadBtn) {
+      welcomeUploadBtn.addEventListener('click', () => {
+        if (this.components.uploader) {
+          this.components.uploader.openModal();
         }
-      }
+      });
+    }
 
-      // W - Переключение каркаса
-      if (event.key === 'w' || event.key === 'W') {
-        if (window.viewer3d) {
-          window.viewer3d.toggleWireframe();
-        }
-      }
+    console.log('🎮 Обработчики UI настроены');
+  }
 
-      // Escape - Закрыть модалы
-      if (event.key === 'Escape') {
-        const visibleModal = document.querySelector('.modal.visible');
-        if (visibleModal && window.uploader) {
-          window.uploader.closeModal();
-        }
-      }
-    });
+  /**
+   * Обработчик изменения размера окна
+   */
+  handleResize() {
+    if (this.components.viewer3d && this.components.viewer3d.isInitialized) {
+      this.components.viewer3d.handleResize();
+    }
+  }
+
+  /**
+   * Обработчик глобальных ошибок
+   */
+  handleGlobalError(event) {
+    console.error('🌐 Глобальная ошибка:', event.error);
+    
+    if (this.components.notifications) {
+      this.components.notifications.error(
+        'Произошла ошибка', 
+        'Обновите страницу и попробуйте снова'
+      );
+    }
+  }
+
+  /**
+   * Обработчик необработанных промисов
+   */
+  handleUnhandledRejection(event) {
+    console.error('🌐 Необработанный промис:', event.reason);
+    
+    if (this.components.notifications) {
+      this.components.notifications.error(
+        'Системная ошибка', 
+        'Проверьте подключение к серверу'
+      );
+    }
   }
 
   /**
@@ -273,147 +249,91 @@ class App {
    */
   handleInitializationError(error) {
     console.error('💥 Критическая ошибка инициализации:', error);
+
+    // Показываем пользователю сообщение об ошибке
+    const container = document.getElementById('scene-container') || document.body;
     
-    // Показываем экран ошибки
-    document.body.innerHTML = `
+    container.innerHTML = `
       <div style="
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
         height: 100vh;
-        background: #f8f9fa;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         text-align: center;
         padding: 20px;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
       ">
-        <div style="max-width: 500px;">
-          <h1 style="color: #dc3545; margin-bottom: 16px;">
-            ⚠️ Ошибка загрузки приложения
-          </h1>
-          <p style="color: #6c757d; margin-bottom: 24px; line-height: 1.5;">
-            Произошла ошибка при инициализации 3D Model Viewer. 
-            Проверьте консоль браузера для получения подробной информации.
+        <div style="
+          background: rgba(255, 255, 255, 0.1);
+          padding: 40px;
+          border-radius: 20px;
+          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255, 255, 255, 0.2);
+          max-width: 500px;
+        ">
+          <div style="font-size: 64px; margin-bottom: 20px;">⚠️</div>
+          <h1 style="margin: 0 0 20px 0; font-size: 28px;">Ошибка инициализации</h1>
+          <p style="margin: 0 0 30px 0; font-size: 16px; line-height: 1.6; opacity: 0.9;">
+            Не удалось запустить 3D Model Viewer.<br>
+            Пожалуйста, перезагрузите страницу.
           </p>
-          <p style="color: #6c757d; font-size: 14px; font-family: monospace; background: #f8f9fa; padding: 12px; border-radius: 4px; border-left: 3px solid #dc3545;">
-            ${error.message}
-          </p>
-          <button 
-            onclick="location.reload()" 
-            style="
-              background: #007bff;
-              color: white;
-              border: none;
-              padding: 12px 24px;
-              border-radius: 4px;
-              cursor: pointer;
-              font-size: 14px;
-              margin-top: 16px;
-            "
-          >
-            Перезагрузить страницу
+          <button onclick="window.location.reload()" style="
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.3s ease;
+          " onmouseover="this.style.background='rgba(255, 255, 255, 0.3)'" 
+             onmouseout="this.style.background='rgba(255, 255, 255, 0.2)'">
+            🔄 Перезагрузить
           </button>
+          <details style="margin-top: 30px; text-align: left;">
+            <summary style="cursor: pointer; font-size: 14px; opacity: 0.8;">Техническая информация</summary>
+            <pre style="
+              margin: 10px 0 0 0;
+              padding: 10px;
+              background: rgba(0, 0, 0, 0.3);
+              border-radius: 5px;
+              font-size: 12px;
+              overflow: auto;
+              white-space: pre-wrap;
+            ">${error.stack || error.message}</pre>
+          </details>
         </div>
       </div>
     `;
   }
 
   /**
-   * Обработка глобальных ошибок
-   */
-  handleGlobalError(error) {
-    // Логируем ошибку
-    console.error('💥 Глобальная ошибка приложения:', error);
-
-    // Показываем пользователю уведомление
-    if (window.notifications) {
-      window.notifications.error(
-        'Произошла ошибка',
-        'Что-то пошло не так. Проверьте консоль браузера.',
-        5000
-      );
-    }
-
-    // Можно отправить ошибку в систему аналитики
-    this.reportError(error);
-  }
-
-  /**
-   * Отправка ошибки в систему аналитики (заглушка)
-   */
-  reportError(error) {
-    // Здесь можно интегрировать Sentry, LogRocket или другую систему
-    console.log('📊 Отправка ошибки в аналитику:', error);
-  }
-
-  /**
    * Получение информации о приложении
    */
-  getAppInfo() {
+  getInfo() {
     return {
-      name: '3D Model Viewer',
       version: this.config.version,
       isInitialized: this.isInitialized,
-      components: {
-        api: !!window.api,
-        notifications: !!window.notifications,
-        viewer3d: !!window.viewer3d && window.viewer3d.isReady(),
-        modelsManager: !!window.modelsManager,
-        uploader: !!window.uploader
-      },
-      userAgent: navigator.userAgent,
-      timestamp: new Date().toISOString()
+      components: Object.keys(this.components),
+      config: { ...this.config }
     };
   }
-
-  /**
-   * Выключение приложения
-   */
-  shutdown() {
-    console.log('🔄 Завершение работы приложения...');
-
-    // Отключение компонентов
-    if (window.viewer3d) {
-      window.viewer3d.dispose();
-    }
-
-    if (window.api) {
-      window.api.disconnect();
-    }
-
-    if (window.notifications) {
-      window.notifications.dispose();
-    }
-
-    this.isInitialized = false;
-    console.log('✅ Приложение завершено');
-  }
-
-  /**
-   * Проверка готовности приложения
-   */
-  isReady() {
-    return this.isInitialized;
-  }
 }
 
-// Создаем глобальный экземпляр приложения
-const app = new App();
+// Создаем экземпляр приложения и делаем глобально доступным
+window.app = new App();
 
-// Инициализируем при загрузке DOM
-if (document.readyState === 'complete' || document.readyState === 'interactive') {
-  app.init();
-} else {
-  document.addEventListener('DOMContentLoaded', () => app.init());
-}
+// Выводим информацию о версии
+console.log(`3D Model Viewer v${window.app.config.version}`);
+console.log('Готов к загрузке и просмотру 3D моделей!');
 
-// Экспортируем для глобального доступа
-window.app = app;
+// Инициализируем приложение при загрузке DOM
+document.addEventListener('DOMContentLoaded', () => {
+  window.app.init();
+});
 
-// Экспорт для модулей
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = App;
-}
-
-// Информация о приложении в консоли
-console.log('%c3D Model Viewer v1.0.0', 'color: #007bff; font-size: 18px; font-weight: bold;');
-console.log('%cГотов к загрузке и просмотру 3D моделей!', 'color: #28a745; font-size: 14px;');
+// Экспортируем класс для модульного использования
+export default App;

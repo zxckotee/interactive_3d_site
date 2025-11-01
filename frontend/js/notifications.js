@@ -1,13 +1,14 @@
 /**
  * Система уведомлений
- * Управляет показом toast-уведомлений
+ * Обеспечивает показ различных типов уведомлений пользователю
  */
 
-class NotificationSystem {
+class Notifications {
   constructor() {
     this.container = null;
     this.notifications = new Map();
-    this.nextId = 1;
+    this.defaultDuration = 5000;
+    this.maxNotifications = 5;
     
     this.init();
   }
@@ -16,181 +17,353 @@ class NotificationSystem {
    * Инициализация системы уведомлений
    */
   init() {
+    // Создаем или находим контейнер для уведомлений
     this.container = document.getElementById('notifications');
     if (!this.container) {
-      console.warn('⚠️ Контейнер уведомлений не найден');
-      return;
+      this.container = document.createElement('div');
+      this.container.id = 'notifications';
+      this.container.className = 'notifications';
+      document.body.appendChild(this.container);
     }
+
+    // Добавляем стили, если их нет
+    this.addStyles();
     
     console.log('📢 Система уведомлений инициализирована');
   }
 
   /**
+   * Добавление стилей для уведомлений
+   */
+  addStyles() {
+    if (document.getElementById('notifications-styles')) return;
+
+    const styles = document.createElement('style');
+    styles.id = 'notifications-styles';
+    styles.textContent = `
+      .notifications {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        z-index: 10000;
+        pointer-events: none;
+      }
+
+      .notification {
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        margin-bottom: 10px;
+        padding: 16px;
+        width: 320px;
+        pointer-events: auto;
+        transform: translateX(100%);
+        transition: transform 0.3s ease, opacity 0.3s ease;
+        border-left: 4px solid #007bff;
+      }
+
+      .notification.show {
+        transform: translateX(0);
+        opacity: 1;
+      }
+
+      .notification.success {
+        border-left-color: #28a745;
+      }
+
+      .notification.error {
+        border-left-color: #dc3545;
+      }
+
+      .notification.warning {
+        border-left-color: #ffc107;
+      }
+
+      .notification.info {
+        border-left-color: #17a2b8;
+      }
+
+      .notification-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+
+      .notification-title {
+        font-weight: 600;
+        font-size: 14px;
+        color: #333;
+        margin: 0;
+      }
+
+      .notification-close {
+        background: none;
+        border: none;
+        cursor: pointer;
+        color: #666;
+        font-size: 18px;
+        padding: 0;
+        width: 20px;
+        height: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .notification-close:hover {
+        color: #333;
+      }
+
+      .notification-message {
+        font-size: 13px;
+        color: #666;
+        line-height: 1.4;
+        margin: 0;
+      }
+
+      .notification-progress {
+        height: 2px;
+        background: rgba(0, 0, 0, 0.1);
+        border-radius: 1px;
+        margin-top: 12px;
+        overflow: hidden;
+      }
+
+      .notification-progress-bar {
+        height: 100%;
+        background: currentColor;
+        width: 0%;
+        transition: width 0.1s ease;
+      }
+
+      @media (max-width: 480px) {
+        .notifications {
+          top: 10px;
+          right: 10px;
+          left: 10px;
+        }
+
+        .notification {
+          width: auto;
+        }
+      }
+    `;
+    
+    document.head.appendChild(styles);
+  }
+
+  /**
    * Показ уведомления
    */
-  show(type = 'info', title = '', message = '', duration = 5000) {
-    if (!this.container) {
-      console.error('❌ Система уведомлений не инициализирована');
+  show(title, message = '', type = 'info', duration = null, showProgress = false) {
+    try {
+      const id = this._generateId();
+      const notification = this._createNotification(id, title, message, type, duration, showProgress);
+      
+      // Ограничиваем количество уведомлений
+      this._enforceMaxNotifications();
+      
+      // Добавляем в контейнер
+      this.container.appendChild(notification);
+      this.notifications.set(id, {
+        element: notification,
+        timer: null,
+        type,
+        duration: duration || this.defaultDuration
+      });
+
+      // Анимация появления
+      requestAnimationFrame(() => {
+        notification.classList.add('show');
+      });
+
+      // Автоматическое скрытие
+      if (duration !== 0) {
+        this._setAutoHide(id, duration || this.defaultDuration, showProgress);
+      }
+
+      console.log('📢 Показано уведомление (' + type + '):', title);
+      return id;
+      
+    } catch (error) {
+      console.error('❌ Ошибка показа уведомления:', error);
       return null;
     }
-
-    const id = this.nextId++;
-    const notification = this.createNotification(id, type, title, message);
-    
-    this.notifications.set(id, notification);
-    this.container.appendChild(notification);
-    
-    // Анимация появления
-    setTimeout(() => {
-      notification.classList.add('visible');
-    }, 100);
-    
-    // Автоматическое скрытие
-    if (duration > 0) {
-      setTimeout(() => {
-        this.hide(id);
-      }, duration);
-    }
-    
-    console.log(`📢 Показано уведомление (${type}): ${title}`);
-    return id;
   }
 
   /**
    * Создание элемента уведомления
    */
-  createNotification(id, type, title, message) {
+  _createNotification(id, title, message, type, duration, showProgress) {
     const notification = document.createElement('div');
     notification.className = `notification ${type}`;
-    notification.dataset.notificationId = id;
-    
-    const icon = this.getIcon(type);
-    
-    notification.innerHTML = `
-      <div class="notification-icon">
-        ${icon}
-      </div>
-      <div class="notification-content">
-        <div class="notification-title">${title}</div>
-        <div class="notification-message">${message}</div>
-      </div>
-      <button class="notification-close" data-close="${id}">
-        <svg width="16" height="16" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/>
-        </svg>
-      </button>
-    `;
-    
-    // Обработчик закрытия
-    const closeBtn = notification.querySelector('.notification-close');
-    closeBtn?.addEventListener('click', () => {
-      this.hide(id);
-    });
-    
+    notification.dataset.id = id;
+
+    const header = document.createElement('div');
+    header.className = 'notification-header';
+
+    const titleEl = document.createElement('h4');
+    titleEl.className = 'notification-title';
+    titleEl.textContent = title;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'notification-close';
+    closeBtn.innerHTML = '×';
+    closeBtn.onclick = () => this.hide(id);
+
+    header.appendChild(titleEl);
+    header.appendChild(closeBtn);
+    notification.appendChild(header);
+
+    if (message) {
+      const messageEl = document.createElement('p');
+      messageEl.className = 'notification-message';
+      messageEl.textContent = message;
+      notification.appendChild(messageEl);
+    }
+
+    if (showProgress && duration > 0) {
+      const progress = document.createElement('div');
+      progress.className = 'notification-progress';
+      
+      const progressBar = document.createElement('div');
+      progressBar.className = 'notification-progress-bar';
+      
+      progress.appendChild(progressBar);
+      notification.appendChild(progress);
+    }
+
     return notification;
   }
 
   /**
-   * Получение иконки для типа уведомления
+   * Автоматическое скрытие с прогрессом
    */
-  getIcon(type) {
-    const icons = {
-      success: `
-        <svg width="20" height="20" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z"/>
-        </svg>
-      `,
-      error: `
-        <svg width="20" height="20" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M12,7A2,2 0 0,0 10,9V15A2,2 0 0,0 12,17A2,2 0 0,0 14,15V9A2,2 0 0,0 12,7M12,19A1.5,1.5 0 0,0 13.5,17.5A1.5,1.5 0 0,0 12,16A1.5,1.5 0 0,0 10.5,17.5A1.5,1.5 0 0,0 12,19Z"/>
-        </svg>
-      `,
-      warning: `
-        <svg width="20" height="20" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M13,14H11V10H13M13,18H11V16H13M1,21H23L12,2L1,21Z"/>
-        </svg>
-      `,
-      info: `
-        <svg width="20" height="20" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M13,9H11V7H13M13,17H11V11H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z"/>
-        </svg>
-      `
-    };
-    
-    return icons[type] || icons.info;
+  _setAutoHide(id, duration, showProgress) {
+    const notificationData = this.notifications.get(id);
+    if (!notificationData) return;
+
+    const { element } = notificationData;
+    const progressBar = element.querySelector('.notification-progress-bar');
+
+    if (showProgress && progressBar) {
+      let startTime = Date.now();
+      const updateProgress = () => {
+        const elapsed = Date.now() - startTime;
+        const progress = Math.min((elapsed / duration) * 100, 100);
+        
+        progressBar.style.width = progress + '%';
+        
+        if (progress < 100) {
+          requestAnimationFrame(updateProgress);
+        }
+      };
+      updateProgress();
+    }
+
+    notificationData.timer = setTimeout(() => {
+      this.hide(id);
+    }, duration);
   }
 
   /**
    * Скрытие уведомления
    */
   hide(id) {
-    const notification = this.notifications.get(id);
-    if (!notification) {
-      return;
+    const notificationData = this.notifications.get(id);
+    if (!notificationData) return;
+
+    const { element, timer } = notificationData;
+
+    // Отменяем таймер
+    if (timer) {
+      clearTimeout(timer);
     }
-    
-    notification.classList.remove('visible');
+
+    // Анимация скрытия
+    element.classList.remove('show');
     
     setTimeout(() => {
-      if (notification.parentNode) {
-        notification.parentNode.removeChild(notification);
+      if (element.parentNode) {
+        element.parentNode.removeChild(element);
       }
       this.notifications.delete(id);
     }, 300);
+
+    return true;
   }
 
   /**
-   * Скрытие всех уведомлений
+   * Ограничение количества уведомлений
    */
-  hideAll() {
-    this.notifications.forEach((notification, id) => {
+  _enforceMaxNotifications() {
+    if (this.notifications.size >= this.maxNotifications) {
+      const oldestId = this.notifications.keys().next().value;
+      this.hide(oldestId);
+    }
+  }
+
+  /**
+   * Генерация уникального ID
+   */
+  _generateId() {
+    return 'notification_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+  }
+
+  // Методы для различных типов уведомлений
+
+  /**
+   * Информационное уведомление
+   */
+  info(title, message = '', duration = null) {
+    return this.show(title, message, 'info', duration);
+  }
+
+  /**
+   * Уведомление об успехе
+   */
+  success(title, message = '', duration = null) {
+    return this.show(title, message, 'success', duration);
+  }
+
+  /**
+   * Предупреждение
+   */
+  warning(title, message = '', duration = null) {
+    return this.show(title, message, 'warning', duration);
+  }
+
+  /**
+   * Ошибка
+   */
+  error(title, message = '', duration = null) {
+    return this.show(title, message, 'error', duration || 0); // Ошибки не исчезают автоматически
+  }
+
+  /**
+   * Уведомление с прогрессом
+   */
+  progress(title, message = '', duration = 10000) {
+    return this.show(title, message, 'info', duration, true);
+  }
+
+  /**
+   * Очистка всех уведомлений
+   */
+  clear() {
+    for (const id of this.notifications.keys()) {
       this.hide(id);
-    });
+    }
   }
 
   /**
-   * Быстрые методы для разных типов уведомлений
+   * Получение количества активных уведомлений
    */
-  success(title, message, duration = 4000) {
-    return this.show('success', title, message, duration);
-  }
-
-  error(title, message, duration = 6000) {
-    return this.show('error', title, message, duration);
-  }
-
-  warning(title, message, duration = 5000) {
-    return this.show('warning', title, message, duration);
-  }
-
-  info(title, message, duration = 4000) {
-    return this.show('info', title, message, duration);
-  }
-
-  /**
-   * Подсчет активных уведомлений
-   */
-  getActiveCount() {
+  count() {
     return this.notifications.size;
   }
-
-  /**
-   * Очистка системы уведомлений
-   */
-  dispose() {
-    this.hideAll();
-    this.notifications.clear();
-    this.nextId = 1;
-    console.log('🗑️ Система уведомлений очищена');
-  }
 }
 
-// Инициализация при загрузке DOM
-document.addEventListener('DOMContentLoaded', () => {
-  window.notifications = new NotificationSystem();
-});
-
-// Экспорт для использования в других модулях
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = NotificationSystem;
-}
+// Экспорт по умолчанию
+export default Notifications;

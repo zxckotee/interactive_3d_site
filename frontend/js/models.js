@@ -1,16 +1,15 @@
 /**
- * Менеджер каталога моделей
- * Управляет списком загруженных моделей и их отображением
+ * Менеджер моделей
+ * Управляет загрузкой, отображением и удалением 3D моделей
  */
 
 class ModelsManager {
   constructor() {
     this.models = [];
-    this.currentModelId = null;
-    this.sidebar = null;
-    this.modelsList = null;
+    this.currentModel = null;
+    this.container = null;
+    this.emptyState = null;
     this.modelCount = null;
-    this.stats = null;
     
     this.init();
   }
@@ -19,43 +18,31 @@ class ModelsManager {
    * Инициализация менеджера моделей
    */
   init() {
-    // Получаем элементы DOM
-    this.sidebar = document.getElementById('sidebar');
-    this.modelsList = document.getElementById('modelsList');
-    this.modelCount = document.getElementById('modelCount');
-    this.emptyState = document.getElementById('emptyState');
-    
-    // Элементы статистики
-    this.totalModelsElement = document.getElementById('totalModels');
-    this.totalSizeElement = document.getElementById('totalSize');
-    
-    this.bindEvents();
+    this.setupElements();
+    this.setupEventListeners();
     this.loadModels();
     
     console.log('📚 Менеджер моделей инициализирован');
   }
 
   /**
-   * Привязка обработчиков событий
+   * Настройка элементов DOM
    */
-  bindEvents() {
-    // Кнопка переключения панели
-    const togglePanelBtn = document.getElementById('togglePanel');
-    if (togglePanelBtn) {
-      togglePanelBtn.addEventListener('click', () => {
-        this.toggleSidebar();
-      });
+  setupElements() {
+    this.container = document.getElementById('modelsList');
+    this.emptyState = document.getElementById('emptyState');
+    this.modelCount = document.getElementById('modelCount');
+    
+    if (!this.container) {
+      console.error('❌ Контейнер для списка моделей не найден');
+      return;
     }
+  }
 
-    // WebSocket события
-    window.api.on('conversion-completed', () => {
-      this.loadModels();
-    });
-
-    window.api.on('model-deleted', (data) => {
-      this.removeModelFromList(data.modelId);
-    });
-
+  /**
+   * Настройка обработчиков событий
+   */
+  setupEventListeners() {
     console.log('📡 События модели привязаны');
   }
 
@@ -66,48 +53,59 @@ class ModelsManager {
     try {
       console.log('📥 Загрузка списка моделей...');
       
+      if (!window.api) {
+        throw new Error('API не инициализирован');
+      }
+
       const response = await window.api.getModels();
       
       if (response.success) {
-        this.models = response.models;
-        this.renderModelsList();
+        this.models = response.data || [];
+        this.renderModels();
         this.updateStats();
-        console.log(`✅ Загружено моделей: ${this.models.length}`);
+        
+        console.log('✅ Загружено моделей:', this.models.length);
       } else {
-        console.error('❌ Ошибка загрузки моделей:', response.message);
-        window.notifications.show('error', 'Ошибка', 'Не удалось загрузить список моделей');
+        throw new Error(response.message || 'Ошибка загрузки моделей');
       }
+      
     } catch (error) {
       console.error('❌ Ошибка загрузки моделей:', error);
-      window.notifications.show('error', 'Ошибка сети', 'Проверьте соединение с сервером');
+      
+      if (window.notifications) {
+        window.notifications.error('Ошибка сети', 'Не удалось загрузить список моделей');
+      }
+      
+      // Показываем пустое состояние
+      this.showEmptyState();
     }
   }
 
   /**
-   * Отрисовка списка моделей
+   * Отображение списка моделей
    */
-  renderModelsList() {
-    if (!this.modelsList) {
-      return;
-    }
+  renderModels() {
+    if (!this.container) return;
 
-    // Очищаем список
-    this.modelsList.innerHTML = '';
-
+    // Удаляем только элементы моделей, оставляя emptyState
+    const modelItems = this.container.querySelectorAll('.model-item');
+    modelItems.forEach(item => item.remove());
+    
     if (this.models.length === 0) {
       this.showEmptyState();
       return;
     }
 
-    this.hideEmptyState();
+    // Скрываем пустое состояние
+    if (this.emptyState) {
+      this.emptyState.style.display = 'none';
+    }
 
     // Создаем элементы для каждой модели
     this.models.forEach(model => {
       const modelElement = this.createModelElement(model);
-      this.modelsList.appendChild(modelElement);
+      this.container.appendChild(modelElement);
     });
-
-    this.updateModelCount();
   }
 
   /**
@@ -118,84 +116,104 @@ class ModelsManager {
     modelDiv.className = 'model-item';
     modelDiv.dataset.modelId = model.id;
 
-    const statusBadge = model.isDemo ? 
-      '<span class="model-status demo">ДЕМО</span>' : 
-      '<span class="model-status converted">Готово</span>';
+    const statusClass = this.getStatusClass(model.status);
+    const statusText = this.getStatusText(model.status);
 
     modelDiv.innerHTML = `
-      <div class="model-header">
-        <div>
-          <div class="model-name" title="${model.originalName}">
-            ${this.truncateName(model.originalName)}
-          </div>
-          ${statusBadge}
+      <div class="model-preview">
+        <div class="model-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24">
+            <path fill="currentColor" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+          </svg>
         </div>
-        <div class="model-actions">
-          <button class="model-action-btn" data-action="view" title="Просмотр">
+        <div class="model-status ${statusClass}" title="${statusText}"></div>
+      </div>
+      
+      <div class="model-info">
+        <h4 class="model-name">${model.originalName || model.name || 'Неизвестная модель'}</h4>
+        <div class="model-details">
+          <span class="model-size">${this.formatFileSize(model.size || 0)}</span>
+          <span class="model-date">${this.formatDate(model.createdAt || new Date())}</span>
+        </div>
+        <div class="model-status-text ${statusClass}">${statusText}</div>
+      </div>
+      
+      <div class="model-actions">
+        ${model.status === 'converted' ? `
+          <button class="btn btn-sm btn-primary model-view-btn" title="Просмотреть">
             <svg width="16" height="16" viewBox="0 0 24 24">
               <path fill="currentColor" d="M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z"/>
             </svg>
           </button>
-          <button class="model-action-btn" data-action="delete" title="Удалить">
-            <svg width="16" height="16" viewBox="0 0 24 24">
-              <path fill="currentColor" d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-      <div class="model-meta">
-        <span class="model-size">${window.api.formatFileSize(model.convertedSize || model.originalSize)}</span>
-        <span class="model-date">${window.api.formatDate(model.uploadedAt)}</span>
+        ` : ''}
+        
+        <button class="btn btn-sm btn-outline model-delete-btn" title="Удалить">
+          <svg width="16" height="16" viewBox="0 0 24 24">
+            <path fill="currentColor" d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/>
+          </svg>
+        </button>
       </div>
     `;
 
-    // Привязываем события
-    this.bindModelEvents(modelDiv, model);
+    // Добавляем обработчики событий
+    this.setupModelEventListeners(modelDiv, model);
 
     return modelDiv;
   }
 
   /**
-   * Привязка событий для элемента модели
+   * Настройка обработчиков для элемента модели
    */
-  bindModelEvents(element, model) {
-    // Клик по модели для просмотра
-    element.addEventListener('click', (e) => {
-      if (!e.target.closest('.model-action-btn')) {
-        this.selectModel(model);
-      }
-    });
-
-    // Кнопки действий
-    const viewBtn = element.querySelector('[data-action="view"]');
-    const deleteBtn = element.querySelector('[data-action="delete"]');
-
+  setupModelEventListeners(element, model) {
+    // Просмотр модели
+    const viewBtn = element.querySelector('.model-view-btn');
     if (viewBtn) {
       viewBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.selectModel(model);
+        this.viewModel(model);
       });
     }
 
+    // Удаление модели
+    const deleteBtn = element.querySelector('.model-delete-btn');
     if (deleteBtn) {
       deleteBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.deleteModel(model);
       });
     }
+
+    // Клик по элементу модели
+    element.addEventListener('click', () => {
+      if (model.status === 'converted') {
+        this.viewModel(model);
+      }
+    });
   }
 
   /**
-   * Выбор модели для просмотра
+   * Просмотр модели в 3D viewer
    */
-  async selectModel(model) {
+  async viewModel(model) {
     try {
-      console.log('🎯 Выбрана модель:', model.originalName);
+      console.log('👁️ Открытие модели:', model.name);
       
-      // Обновляем активный элемент
-      this.setActiveModel(model.id);
+      if (!window.viewer3d || !window.viewer3d.isInitialized) {
+        throw new Error('3D Viewer не инициализирован');
+      }
+
+      // Показываем уведомление о загрузке
+      const loadingNotification = window.notifications ? 
+        window.notifications.progress('Загрузка модели', `Загружаем ${model.originalName || model.name}...`, 10000) 
+        : null;
+
+      // Строим URL для FBX файла
+      const modelUrl = `/uploads/converted/${model.id}/${model.convertedName || model.name}`;
       
-      // Скрываем welcome screen если он виден
+      // Загружаем модель в 3D viewer
+      await window.viewer3d.loadModel(modelUrl);
+      
+      // Скрываем экран приветствия
       const welcomeScreen = document.getElementById('welcomeScreen');
       if (welcomeScreen) {
         welcomeScreen.style.display = 'none';
@@ -203,91 +221,26 @@ class ModelsManager {
 
       // Показываем информацию о модели
       this.showModelInfo(model);
-
-      // Загружаем модель в 3D просмотрщик
-      if (window.viewer3d && window.viewer3d.isReady()) {
-        const modelPath = `http://localhost:6000${model.convertedPath}`;
-        const success = await window.viewer3d.loadModel(modelPath);
-        
-        if (success) {
-          this.currentModelId = model.id;
-          console.log('✅ Модель загружена в просмотрщик');
-          window.notifications.show('success', 'Модель загружена', 
-            `${model.originalName} готова к просмотру`);
-        } else {
-          window.notifications.show('error', 'Ошибка загрузки', 
-            'Не удалось загрузить модель в просмотрщик');
-        }
-      } else {
-        window.notifications.show('error', 'Ошибка', '3D просмотрщик не готов');
+      
+      this.currentModel = model;
+      
+      // Скрываем уведомление о загрузке
+      if (loadingNotification && window.notifications) {
+        window.notifications.hide(loadingNotification);
       }
 
-    } catch (error) {
-      console.error('❌ Ошибка выбора модели:', error);
-      window.notifications.show('error', 'Ошибка', 'Не удалось загрузить модель');
-    }
-  }
-
-  /**
-   * Удаление модели
-   */
-  async deleteModel(model) {
-    const confirmed = confirm(
-      `Вы уверены, что хотите удалить модель "${model.originalName}"?\n\nЭто действие нельзя отменить.`
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      console.log('🗑️ Удаление модели:', model.originalName);
-      
-      const response = await window.api.deleteModel(model.id);
-      
-      if (response.success) {
-        this.removeModelFromList(model.id);
-        
-        // Если удаляемая модель была активной, очищаем просмотрщик
-        if (this.currentModelId === model.id) {
-          this.clearCurrentModel();
-        }
-        
-        window.notifications.show('success', 'Модель удалена', 
-          `${model.originalName} успешно удалена`);
-        
-        console.log('✅ Модель удалена');
-      } else {
-        window.notifications.show('error', 'Ошибка удаления', 
-          response.message || 'Не удалось удалить модель');
+      if (window.notifications) {
+        window.notifications.success('Модель загружена', `${model.originalName || model.name} готова к просмотру`);
       }
+
+      console.log('✅ Модель успешно загружена в viewer');
+      
     } catch (error) {
-      console.error('❌ Ошибка удаления модели:', error);
-      window.notifications.show('error', 'Ошибка', 'Не удалось удалить модель');
-    }
-  }
-
-  /**
-   * Удаление модели из списка (локально)
-   */
-  removeModelFromList(modelId) {
-    this.models = this.models.filter(model => model.id !== modelId);
-    this.renderModelsList();
-    this.updateStats();
-  }
-
-  /**
-   * Установка активной модели
-   */
-  setActiveModel(modelId) {
-    // Убираем активность у всех элементов
-    const allItems = this.modelsList?.querySelectorAll('.model-item') || [];
-    allItems.forEach(item => item.classList.remove('active'));
-
-    // Устанавливаем активность для выбранной модели
-    const activeItem = this.modelsList?.querySelector(`[data-model-id="${modelId}"]`);
-    if (activeItem) {
-      activeItem.classList.add('active');
+      console.error('❌ Ошибка загрузки модели в viewer:', error);
+      
+      if (window.notifications) {
+        window.notifications.error('Ошибка загрузки', 'Не удалось загрузить модель в 3D viewer');
+      }
     }
   }
 
@@ -296,7 +249,7 @@ class ModelsManager {
    */
   showModelInfo(model) {
     const modelInfo = document.getElementById('modelInfo');
-    const currentModelName = document.getElementById('currentModelName');
+    const modelName = document.getElementById('currentModelName');
     const modelSize = document.getElementById('modelSize');
     const modelDate = document.getElementById('modelDate');
 
@@ -304,16 +257,62 @@ class ModelsManager {
       modelInfo.style.display = 'block';
     }
 
-    if (currentModelName) {
-      currentModelName.textContent = model.originalName;
+    if (modelName) {
+      modelName.textContent = model.originalName || model.name || 'Неизвестная модель';
     }
 
     if (modelSize) {
-      modelSize.textContent = window.api.formatFileSize(model.convertedSize || model.originalSize);
+      modelSize.textContent = this.formatFileSize(model.size || 0);
     }
 
     if (modelDate) {
-      modelDate.textContent = window.api.formatDate(model.uploadedAt);
+      modelDate.textContent = this.formatDate(model.createdAt || new Date());
+    }
+  }
+
+  /**
+   * Удаление модели
+   */
+  async deleteModel(model) {
+    if (!confirm(`Удалить модель "${model.originalName || model.name}"?`)) {
+      return;
+    }
+
+    try {
+      console.log('🗑️ Удаление модели:', model.name);
+      
+      if (!window.api) {
+        throw new Error('API не инициализирован');
+      }
+
+      const response = await window.api.deleteModel(model.id);
+      
+      if (response.success) {
+        // Удаляем из списка
+        this.models = this.models.filter(m => m.id !== model.id);
+        this.renderModels();
+        this.updateStats();
+        
+        if (window.notifications) {
+          window.notifications.success('Модель удалена', `${model.originalName || model.name} была удалена`);
+        }
+
+        // Если это была текущая модель, очищаем viewer
+        if (this.currentModel && this.currentModel.id === model.id) {
+          this.clearCurrentModel();
+        }
+        
+        console.log('✅ Модель успешно удалена');
+      } else {
+        throw new Error(response.message || 'Ошибка удаления модели');
+      }
+      
+    } catch (error) {
+      console.error('❌ Ошибка удаления модели:', error);
+      
+      if (window.notifications) {
+        window.notifications.error('Ошибка удаления', 'Не удалось удалить модель');
+      }
     }
   }
 
@@ -321,58 +320,20 @@ class ModelsManager {
    * Очистка текущей модели
    */
   clearCurrentModel() {
-    this.currentModelId = null;
-    this.setActiveModel(null);
+    this.currentModel = null;
     
+    if (window.viewer3d) {
+      window.viewer3d.clear();
+    }
+
+    const welcomeScreen = document.getElementById('welcomeScreen');
+    if (welcomeScreen) {
+      welcomeScreen.style.display = 'flex';
+    }
+
     const modelInfo = document.getElementById('modelInfo');
     if (modelInfo) {
       modelInfo.style.display = 'none';
-    }
-
-    if (window.viewer3d) {
-      window.viewer3d.clearModel();
-    }
-
-    // Показываем welcome screen если нет моделей
-    if (this.models.length === 0) {
-      const welcomeScreen = document.getElementById('welcomeScreen');
-      if (welcomeScreen) {
-        welcomeScreen.style.display = 'flex';
-      }
-    }
-  }
-
-  /**
-   * Обновление счетчика моделей
-   */
-  updateModelCount() {
-    if (this.modelCount) {
-      const count = this.models.length;
-      const suffix = count === 1 ? 'модель' : (count < 5 ? 'модели' : 'моделей');
-      this.modelCount.textContent = `${count} ${suffix}`;
-    }
-  }
-
-  /**
-   * Обновление статистики
-   */
-  async updateStats() {
-    try {
-      const response = await window.api.getStats();
-      
-      if (response.success) {
-        const stats = response.stats;
-        
-        if (this.totalModelsElement) {
-          this.totalModelsElement.textContent = stats.totalModels;
-        }
-        
-        if (this.totalSizeElement) {
-          this.totalSizeElement.textContent = window.api.formatFileSize(stats.totalConvertedSize);
-        }
-      }
-    } catch (error) {
-      console.warn('⚠️ Не удалось обновить статистику:', error);
     }
   }
 
@@ -380,82 +341,130 @@ class ModelsManager {
    * Показ пустого состояния
    */
   showEmptyState() {
+    // Скрываем все элементы моделей
+    const modelItems = this.container.querySelectorAll('.model-item');
+    modelItems.forEach(item => item.remove());
+    
     if (this.emptyState) {
-      this.emptyState.style.display = 'flex';
+      this.emptyState.style.display = 'block';
     }
+  }
+
+  /**
+   * Обновление статистики
+   */
+  updateStats() {
+    const totalModels = this.models.length;
+    const totalSize = this.models.reduce((sum, model) => sum + (model.size || 0), 0);
+
+    // Обновляем счетчик моделей
+    if (this.modelCount) {
+      this.modelCount.textContent = `${totalModels} ${this.plural(totalModels, 'модель', 'модели', 'моделей')}`;
+    }
+
+    // Обновляем статистику в футере
+    const totalModelsEl = document.getElementById('totalModels');
+    const totalSizeEl = document.getElementById('totalSize');
+
+    if (totalModelsEl) {
+      totalModelsEl.textContent = totalModels;
+    }
+
+    if (totalSizeEl) {
+      totalSizeEl.textContent = this.formatFileSize(totalSize);
+    }
+  }
+
+  /**
+   * Перезагрузка списка моделей (публичный метод)
+   */
+  refresh() {
+    this.loadModels();
+  }
+
+  // Утилиты
+
+  /**
+   * Получение CSS класса для статуса
+   */
+  getStatusClass(status) {
+    const statusClasses = {
+      'uploading': 'status-uploading',
+      'uploaded': 'status-uploaded', 
+      'converting': 'status-converting',
+      'converted': 'status-converted',
+      'error': 'status-error'
+    };
     
-    // Показываем welcome screen
-    const welcomeScreen = document.getElementById('welcomeScreen');
-    if (welcomeScreen && !this.currentModelId) {
-      welcomeScreen.style.display = 'flex';
-    }
+    return statusClasses[status] || 'status-unknown';
   }
 
   /**
-   * Скрытие пустого состояния
+   * Получение текста для статуса
    */
-  hideEmptyState() {
-    if (this.emptyState) {
-      this.emptyState.style.display = 'none';
-    }
-  }
-
-  /**
-   * Переключение боковой панели
-   */
-  toggleSidebar() {
-    if (this.sidebar) {
-      if (window.innerWidth <= 768) {
-        this.sidebar.classList.toggle('visible');
-      } else {
-        this.sidebar.classList.toggle('hidden');
-      }
-    }
-  }
-
-  /**
-   * Обрезка длинного имени файла
-   */
-  truncateName(name, maxLength = 35) {
-    if (name.length <= maxLength) {
-      return name;
-    }
+  getStatusText(status) {
+    const statusTexts = {
+      'uploading': 'Загрузка...',
+      'uploaded': 'Загружен',
+      'converting': 'Конвертация...',
+      'converted': 'Готов к просмотру',
+      'error': 'Ошибка'
+    };
     
-    const extension = name.split('.').pop();
-    const baseName = name.slice(0, name.lastIndexOf('.'));
-    const truncated = baseName.slice(0, maxLength - extension.length - 4) + '...';
+    return statusTexts[status] || 'Неизвестно';
+  }
+
+  /**
+   * Форматирование размера файла
+   */
+  formatFileSize(bytes) {
+    if (bytes === 0) return '0 МБ';  // Показываем 0 МБ вместо 0 Байт для лучшего UX
     
-    return `${truncated}.${extension}`;
+    const k = 1024;
+    const sizes = ['Байт', 'КБ', 'МБ', 'ГБ'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   }
 
   /**
-   * Получение текущей модели
+   * Форматирование даты
    */
-  getCurrentModel() {
-    return this.models.find(model => model.id === this.currentModelId);
+  formatDate(date) {
+    const d = new Date(date);
+    return d.toLocaleDateString('ru-RU', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
   }
 
   /**
-   * Получение всех моделей
+   * Склонение слов
    */
-  getModels() {
-    return this.models;
+  plural(count, singular, few, many) {
+    if (count % 10 === 1 && count % 100 !== 11) {
+      return singular;
+    } else if (count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 10 || count % 100 >= 20)) {
+      return few;
+    } else {
+      return many;
+    }
   }
 
   /**
-   * Поиск модели по ID
+   * Получение информации о менеджере
    */
-  getModelById(modelId) {
-    return this.models.find(model => model.id === modelId);
+  getInfo() {
+    return {
+      modelsCount: this.models.length,
+      currentModel: this.currentModel,
+      hasModels: this.models.length > 0
+    };
   }
 }
 
-// Инициализация при загрузке DOM
-document.addEventListener('DOMContentLoaded', () => {
-  window.modelsManager = new ModelsManager();
-});
-
-// Экспорт для использования в других модулях
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = ModelsManager;
-}
+// Экспорт по умолчанию
+export default ModelsManager;

@@ -1,247 +1,278 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs-extra');
-const { v4: uuidv4 } = require('uuid');
 
-class ModelConverter {
+class AutodeskFBXConverter {
   constructor() {
-    // Путь к FBX Converter (может потребовать настройки в зависимости от установки)
-    this.fbxConverterPath = 'FBXConverter';
+    // Пути к FBX Converter в зависимости от платформы
+    this.converterPaths = this.getConverterPaths();
     this.isConverting = new Set();
   }
 
   /**
-   * Проверяет, доступен ли FBX Converter
+   * Определяет пути к FBX Converter в зависимости от платформы
    */
-  async checkConverterAvailability() {
+  getConverterPaths() {
+    const platform = process.platform;
+    
+    if (platform === 'win32') {
+      // Windows: стандартные места установки FBX Converter
+      return [
+        'FbxConverter',  // если в PATH
+        'C:\\Program Files\\Autodesk\\FBX\\FBX Converter\\2013.3\\bin\\FbxConverter.exe',
+        'C:\\Program Files\\Autodesk\\FBX\\FBX Converter\\2014.1\\bin\\FbxConverter.exe',
+        'C:\\Program Files\\Autodesk\\FBX\\FBX Converter\\2019.0\\bin\\FbxConverter.exe',
+        'C:\\Program Files (x86)\\Autodesk\\FBX\\FBX Converter\\2013.3\\bin\\FbxConverter.exe',
+        'C:\\Program Files (x86)\\Autodesk\\FBX\\FBX Converter\\2014.1\\bin\\FbxConverter.exe'
+      ];
+    } else if (platform === 'darwin') {
+      // macOS
+      return [
+        'FbxConverter',
+        '/Applications/Autodesk/FBX Converter/2013.3/bin/FbxConverter',
+        '/Applications/Autodesk/FBX Converter/2014.1/bin/FbxConverter'
+      ];
+    } else {
+      // Linux
+      return [
+        'FbxConverter',
+        '/usr/local/bin/FbxConverter',
+        '/opt/Autodesk/FBX/FBX Converter/2013.3/bin/FbxConverter',
+        '/opt/Autodesk/FBX/FBX Converter/2014.1/bin/FbxConverter'
+      ];
+    }
+  }
+
+  /**
+   * Проверяет доступность FBX Converter
+   */
+  async checkApiAvailability() {
+    for (const converterPath of this.converterPaths) {
+      const isAvailable = await this.testConverterPath(converterPath);
+      if (isAvailable) {
+        this.converterPath = converterPath; // Сохраняем рабочий путь
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Тестирует конкретный путь к FBX Converter
+   */
+  async testConverterPath(converterPath) {
     return new Promise((resolve) => {
-      const testProcess = spawn(this.fbxConverterPath, ['--version'], { stdio: 'pipe' });
+      // FBX Converter показывает help при запуске без параметров
+      const testProcess = spawn(converterPath, [], { 
+        stdio: 'pipe',
+        timeout: 10000 
+      });
+      
+      let output = '';
+      
+      testProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      testProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
       
       testProcess.on('error', () => {
         resolve(false);
       });
       
       testProcess.on('close', (code) => {
-        resolve(code === 0);
+        // FBX Converter при запуске без параметров выдает help и код 1
+        // Проверяем наличие строк характерных для FBX Converter
+        const isFbxConverter = output.includes('FBX Converter') || 
+                              output.includes('Autodesk') ||
+                              output.includes('Usage:') ||
+                              code === 1; // часто возвращает 1 при отсутствии параметров
+        resolve(isFbxConverter);
       });
       
+      // Таймаут для зависших процессов  
       setTimeout(() => {
         testProcess.kill();
         resolve(false);
-      }, 5000);
+      }, 10000);
     });
   }
 
   /**
-   * Конвертирует .max файл в .fbx
+   * Конвертирует .max файл через FBX Converter
    * @param {string} inputPath - Путь к исходному .max файлу
-   * @param {string} outputDir - Директория для сохранения результата
-   * @param {string} modelId - Уникальный идентификатор модели
-   * @param {object} socketIo - Socket.IO экземпляр для отправки уведомлений
+   * @param {string} outputDir - Директория для сохранения
+   * @param {string} modelId - ID модели
+   * @param {function} updateStatus - Функция обновления статуса
    */
-  async convertToFbx(inputPath, outputDir, modelId, socketIo = null) {
+  async convertModel(inputPath, outputDir, modelId, updateStatus = null) {
     if (this.isConverting.has(modelId)) {
-      throw new Error('Конверсия уже выполняется для этой модели');
+      throw new Error('Конвертация уже выполняется для этой модели');
+    }
+
+    // Проверяем FBX Converter
+    const converterAvailable = await this.checkApiAvailability();
+    if (!converterAvailable) {
+      throw new Error('Autodesk FBX Converter не найден. Скачайте с https://www.autodesk.com/developer-network/platform-technologies/fbx-converter-archives');
     }
 
     this.isConverting.add(modelId);
+    console.log(`🔧 Начинаем конвертацию через FBX Converter: ${path.basename(inputPath)}`);
 
     try {
-      // Проверяем доступность конвертера
-      const isAvailable = await this.checkConverterAvailability();
-      if (!isAvailable) {
-        // Если FBX Converter недоступен, имитируем конвертацию
-        console.log('⚠️ FBX Converter недоступен, имитируем конвертацию...');
-        return await this.simulateConversion(inputPath, outputDir, modelId, socketIo);
-      }
-
-      const outputPath = path.join(outputDir, `${modelId}.fbx`);
-      
-      if (socketIo) {
-        socketIo.emit('conversion-started', { modelId, stage: 'Начало конвертации' });
-      }
-
-      return new Promise((resolve, reject) => {
-        const args = [
-          inputPath,
-          outputPath
-        ];
-
-        const converterProcess = spawn(this.fbxConverterPath, args);
-        
-        let stdout = '';
-        let stderr = '';
-
-        converterProcess.stdout.on('data', (data) => {
-          stdout += data.toString();
-          if (socketIo) {
-            socketIo.emit('conversion-progress', {
-              modelId,
-              stage: 'Обработка файла...',
-              output: data.toString()
-            });
-          }
-        });
-
-        converterProcess.stderr.on('data', (data) => {
-          stderr += data.toString();
-          console.log('Converter stderr:', data.toString());
-        });
-
-        converterProcess.on('close', async (code) => {
-          if (code === 0) {
-            try {
-              // Проверяем, что файл действительно создан
-              const exists = await fs.pathExists(outputPath);
-              if (!exists) {
-                throw new Error('Файл конвертации не был создан');
-              }
-
-              const stats = await fs.stat(outputPath);
-              
-              if (socketIo) {
-                socketIo.emit('conversion-completed', {
-                  modelId,
-                  outputPath: `/uploads/converted/${modelId}.fbx`,
-                  fileSize: stats.size
-                });
-              }
-
-              resolve({
-                success: true,
-                outputPath,
-                fileSize: stats.size,
-                stdout,
-                stderr
-              });
-            } catch (error) {
-              reject(new Error(`Ошибка после конвертации: ${error.message}`));
-            }
-          } else {
-            const errorMsg = `Конвертация завершилась с ошибкой (код ${code}): ${stderr}`;
-            
-            if (socketIo) {
-              socketIo.emit('conversion-failed', { modelId, error: errorMsg });
-            }
-            
-            reject(new Error(errorMsg));
-          }
-        });
-
-        converterProcess.on('error', (error) => {
-          const errorMsg = `Ошибка запуска конвертера: ${error.message}`;
-          
-          if (socketIo) {
-            socketIo.emit('conversion-failed', { modelId, error: errorMsg });
-          }
-          
-          reject(new Error(errorMsg));
-        });
-      });
-
+      return await this.convertWithFBXConverter(inputPath, outputDir, modelId, updateStatus);
     } finally {
       this.isConverting.delete(modelId);
     }
   }
 
   /**
-   * Имитирует конвертацию для демо-целей когда FBX Converter недоступен
+   * Выполняет конвертацию через FBX Converter
    */
-  async simulateConversion(inputPath, outputDir, modelId, socketIo = null) {
-    console.log('🔄 Имитация конвертации для демонстрации...');
-    
-    if (socketIo) {
-      socketIo.emit('conversion-started', { modelId, stage: 'Имитация конвертации (демо режим)' });
-    }
-
-    // Имитируем процесс конвертации с задержками
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    if (socketIo) {
-      socketIo.emit('conversion-progress', {
-        modelId,
-        stage: 'Анализ исходного файла...',
-        progress: 25
-      });
-    }
-
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    if (socketIo) {
-      socketIo.emit('conversion-progress', {
-        modelId,
-        stage: 'Конвертация геометрии...',
-        progress: 50
-      });
-    }
-
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    if (socketIo) {
-      socketIo.emit('conversion-progress', {
-        modelId,
-        stage: 'Обработка материалов...',
-        progress: 75
-      });
-    }
-
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    // Создаем фиктивный FBX файл для демонстрации
+  async convertWithFBXConverter(inputPath, outputDir, modelId, updateStatus) {
     const outputPath = path.join(outputDir, `${modelId}.fbx`);
-    const demoContent = `; FBX 7.4.0 project file
-; Demo conversion from .max file
-; This is a simulated FBX file for demonstration purposes
-; In real implementation, this would be generated by Autodesk FBX Converter
-
-FBXHeaderExtension:  {
-    FBXHeaderVersion: 1003
-    FBXVersion: 7400
-    CreationTimeStamp:  {
-        Version: 1000
-        Year: 2024
-        Month: 1
-        Day: 1
-        Hour: 12
-        Minute: 0
-        Second: 0
-        Millisecond: 0
+    const inputExt = path.extname(inputPath).toLowerCase();
+    
+    if (updateStatus) {
+      updateStatus(modelId, 'converting', 'Подготовка FBX Converter...');
     }
-    Creator: "3D Model Viewer Demo Converter"
-}
 
-; Demo model data would go here...
-`;
+    // Проверяем что входной файл поддерживается
+    const supportedInputs = ['.max', '.3ds', '.obj', '.dae', '.fbx'];
+    if (!supportedInputs.includes(inputExt)) {
+      throw new Error(`Формат ${inputExt} не поддерживается FBX Converter. Поддерживаются: ${supportedInputs.join(', ')}`);
+    }
 
-    await fs.writeFile(outputPath, demoContent);
-    const stats = await fs.stat(outputPath);
+    return new Promise((resolve, reject) => {
+      // Аргументы для FBX Converter
+      const args = [
+        inputPath,        // Входной файл
+        outputPath,       // Выходной файл
+        '/e',            // Экспорт
+        '/ascii',        // ASCII формат (опционально)
+        '/f201400'       // FBX версия 2014.0 (совместимость)
+      ];
 
-    if (socketIo) {
-      socketIo.emit('conversion-completed', {
-        modelId,
-        outputPath: `/uploads/converted/${modelId}.fbx`,
-        fileSize: stats.size,
-        isDemo: true
+      if (updateStatus) {
+        updateStatus(modelId, 'converting', 'Запуск FBX Converter...');
+      }
+
+      console.log(`🚀 Запуск FBX Converter: ${this.converterPath} ${args.join(' ')}`);
+      
+      const converterProcess = spawn(this.converterPath, args, {
+        stdio: ['pipe', 'pipe', 'pipe']
       });
-    }
+      
+      let stdout = '';
+      let stderr = '';
 
+      converterProcess.stdout.on('data', (data) => {
+        const output = data.toString();
+        stdout += output;
+        console.log('FBX Converter output:', output.trim());
+        
+        // Обновляем статус на основе вывода
+        if (output.includes('Processing') && updateStatus) {
+          updateStatus(modelId, 'converting', 'Обработка файла...');
+        }
+        if (output.includes('Converting') && updateStatus) {
+          updateStatus(modelId, 'converting', 'Конвертация геометрии...');
+        }
+        if (output.includes('Writing') && updateStatus) {
+          updateStatus(modelId, 'converting', 'Запись FBX файла...');
+        }
+      });
+
+      converterProcess.stderr.on('data', (data) => {
+        const errorOutput = data.toString();
+        stderr += errorOutput;
+        console.log('FBX Converter stderr:', errorOutput.trim());
+      });
+
+      converterProcess.on('close', async (code) => {
+        try {
+          console.log(`📊 FBX Converter завершен с кодом: ${code}`);
+          
+          if (code === 0) {
+            // Проверяем что файл создан
+            const exists = await fs.pathExists(outputPath);
+            if (!exists) {
+              throw new Error('FBX Converter завершился успешно, но выходной файл не создан');
+            }
+
+            const stats = await fs.stat(outputPath);
+            console.log(`✅ FBX конвертация завершена: ${outputPath} (${stats.size} байт)`);
+            
+            if (updateStatus) {
+              updateStatus(modelId, 'completed', 'Сконвертировано через Autodesk FBX Converter');
+            }
+
+            resolve({
+              success: true,
+              outputPath,
+              fileSize: stats.size,
+              converter: 'Autodesk FBX Converter'
+            });
+            
+          } else {
+            const errorMsg = `FBX Converter завершился с ошибкой (код ${code})\nStderr: ${stderr}\nStdout: ${stdout}`;
+            console.error('❌ Ошибка FBX конвертации:', errorMsg);
+            
+            if (updateStatus) {
+              updateStatus(modelId, 'failed', 'Ошибка конвертации в FBX Converter');
+            }
+            
+            reject(new Error(errorMsg));
+          }
+        } catch (error) {
+          reject(error);
+        }
+      });
+
+      converterProcess.on('error', (error) => {
+        console.error('❌ Ошибка запуска FBX Converter:', error.message);
+        
+        if (updateStatus) {
+          updateStatus(modelId, 'failed', `Ошибка запуска FBX Converter: ${error.message}`);
+        }
+        
+        reject(new Error(`Не удалось запустить FBX Converter: ${error.message}`));
+      });
+
+      // Таймаут для длительных операций (10 минут)
+      setTimeout(() => {
+        if (!converterProcess.killed) {
+          converterProcess.kill();
+          reject(new Error('Превышен таймаут конвертации (10 минут)'));
+        }
+      }, 600000);
+    });
+  }
+
+  /**
+   * Получает информацию о поддерживаемых форматах
+   */
+  getSupportedFormats() {
     return {
-      success: true,
-      outputPath,
-      fileSize: stats.size,
-      isDemo: true
+      input: ['.max', '.3ds', '.obj', '.dae', '.fbx'],
+      output: ['.fbx'],
+      note: 'Основной формат для .max файлов - официальный конвертер Autodesk'
     };
   }
 
   /**
-   * Получает информацию о конвертируемых файлах
+   * Получает статус конвертации
    */
   getConversionStatus() {
     return {
       activeConversions: Array.from(this.isConverting),
-      count: this.isConverting.size
+      count: this.isConverting.size,
+      converter: 'Autodesk FBX Converter',
+      supported: this.getSupportedFormats()
     };
   }
 }
 
-module.exports = new ModelConverter();
+module.exports = new AutodeskFBXConverter();

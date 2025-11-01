@@ -77,11 +77,12 @@
 /* Элементы списка моделей */
 .model-item {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   padding: 16px 24px;
   border-bottom: 1px solid var(--border-color);
   cursor: pointer;
   transition: var(--transition-fast);
+  background-color: var(--bg-color);
 }
 
 .model-item:hover {
@@ -93,8 +94,72 @@
   color: white;
 }
 
-.model-item.active .model-meta {
-  color: rgba(255, 255, 255, 0.8);
+.model-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  background: var(--bg-color);
+  border-radius: var(--border-radius);
+  margin-right: 16px;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.model-status {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid white;
+}
+
+.model-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-name {
+  font-size: 14px;
+  font-weight: 500;
+  margin: 0 0 4px 0;
+  color: rgb(60, 60, 60);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-details {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.model-size, .model-date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.model-status-text {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.model-actions {
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: var(--transition-fast);
+  margin-left: 8px;
+}
+
+.model-item:hover .model-actions {
+  opacity: 1;
 }
 
 .model-header {
@@ -164,14 +229,55 @@
   letter-spacing: 0.5px;
 }
 
-.model-status.demo {
-  background: rgba(255, 193, 7, 0.2);
-  color: #856404;
+/* Статус-индикаторы в элементах моделей */
+.model-status.status-demo {
+  background: #f39c12;
 }
 
-.model-status.converted {
-  background: rgba(40, 167, 69, 0.2);
-  color: #155724;
+.model-status.status-converted {
+  background: #27ae60;
+}
+
+.model-status.status-converting {
+  background: #3498db;
+  animation: pulse 1.5s infinite;
+}
+
+.model-status.status-uploading {
+  background: #95a5a6;
+  animation: pulse 1.5s infinite;
+}
+
+.model-status.status-error {
+  background: #e74c3c;
+}
+
+/* Текстовые статусы */
+.model-status-text.status-demo {
+  color: #f39c12;
+}
+
+.model-status-text.status-converted {
+  color: #27ae60;
+}
+
+.model-status-text.status-converting {
+  color: #3498db;
+}
+
+.model-status-text.status-uploading {
+  color: #95a5a6;
+}
+
+.model-status-text.status-error {
+  color: #e74c3c;
+}
+
+/* Анимация пульсации для активных статусов */
+@keyframes pulse {
+  0% { opacity: 1; }
+  50% { opacity: 0.5; }
+  100% { opacity: 1; }
 }
 
 /* Модальные окна */

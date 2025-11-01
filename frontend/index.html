@@ -12,13 +12,16 @@
     <link rel="stylesheet" href="styles/main.css">
     <link rel="stylesheet" href="styles/components.css">
     
-    <!-- Three.js и его компоненты -->
-    <script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
-    <script src="https://unpkg.com/three@0.158.0/examples/js/loaders/FBXLoader.js"></script>
-    <script src="https://unpkg.com/three@0.158.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Import Map для ES модулей -->
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.158.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.158.0/examples/jsm/"
+      }
+    }
+    </script>
     
-    <!-- Socket.IO для реального времени -->
-    <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
     <!-- Заголовок приложения -->
@@ -173,7 +176,7 @@
                         <h4>Перетащите .max файл сюда</h4>
                         <p>или</p>
                         <button class="btn btn-outline" id="browseBtn">Выбрать файл</button>
-                        <small>Максимальный размер: 100 МБ</small>
+                        <small>Максимальный размер: 2 GB</small>
                     </div>
                 </div>
                 
@@ -197,12 +200,7 @@
     <!-- Модальное окно уведомлений -->
     <div class="notifications" id="notifications"></div>
 
-    <!-- Скрипты -->
-    <script src="js/api.js"></script>
-    <script src="js/notifications.js"></script>
-    <script src="js/uploader.js"></script>
-    <script src="js/viewer3d.js"></script>
-    <script src="js/models.js"></script>
-    <script src="js/main.js"></script>
+    <!-- Скрипты как ES модули -->
+    <script type="module" src="js/main.js"></script>
 </body>
 </html>

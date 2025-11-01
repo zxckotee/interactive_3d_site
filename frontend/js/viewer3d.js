@@ -29,6 +29,9 @@ class Viewer3D {
     this.animationId = null;
     
     console.log('🎨 3D Viewer инициализируется...');
+    
+    // Инициализируем после загрузки DOM
+    this.init();
   }
 
   /**
@@ -78,8 +81,8 @@ class Viewer3D {
     const aspect = this.container.clientWidth / this.container.clientHeight;
     this.camera = new THREE.PerspectiveCamera(75, aspect, 0.1, 1000);
     
-    // Начальная позиция камеры
-    this.camera.position.set(10, 10, 10);
+    // Устанавливаем начальную позицию камеры
+    this.camera.position.set(5, 5, 5);
     this.camera.lookAt(0, 0, 0);
   }
 
@@ -94,15 +97,15 @@ class Viewer3D {
     
     this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setClearColor(this.settings.backgroundColor);
     
-    // Включаем тени если поддерживается
-    this.renderer.shadowMap.enabled = this.settings.enableShadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Исправляем устаревший API
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     
-    // Настройки рендерера
-    this.renderer.outputEncoding = THREE.sRGBEncoding;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1;
+    if (this.settings.enableShadows) {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     
     this.container.appendChild(this.renderer.domElement);
   }
@@ -113,82 +116,61 @@ class Viewer3D {
   setupLights() {
     // Основной направленный свет
     this.lights.directional = new THREE.DirectionalLight(0xffffff, 1);
-    this.lights.directional.position.set(50, 50, 50);
-    this.lights.directional.castShadow = this.settings.enableShadows;
+    this.lights.directional.position.set(5, 5, 5);
+    this.lights.directional.castShadow = true;
     this.lights.directional.shadow.mapSize.width = 2048;
     this.lights.directional.shadow.mapSize.height = 2048;
-    this.lights.directional.shadow.camera.near = 0.5;
-    this.lights.directional.shadow.camera.far = 500;
-    this.lights.directional.shadow.camera.left = -50;
-    this.lights.directional.shadow.camera.right = 50;
-    this.lights.directional.shadow.camera.top = 50;
-    this.lights.directional.shadow.camera.bottom = -50;
     this.scene.add(this.lights.directional);
 
-    // Заполняющий свет (мягкое освещение)
+    // Окружающий свет
     this.lights.ambient = new THREE.AmbientLight(0x404040, 0.4);
     this.scene.add(this.lights.ambient);
 
-    // Дополнительный свет сзади
-    this.lights.back = new THREE.DirectionalLight(0x0c0c0c, 0.15);
-    this.lights.back.position.set(-50, -50, -50);
-    this.scene.add(this.lights.back);
-
-    // Полусферическое освещение для реалистичности
-    this.lights.hemisphere = new THREE.HemisphereLight(0xffeeb1, 0x080820, 0.2);
+    // Вспомогательный свет
+    this.lights.hemisphere = new THREE.HemisphereLight(0xffffbb, 0x080820, 0.3);
     this.scene.add(this.lights.hemisphere);
   }
 
   /**
-   * Настройка элементов управления
+   * Настройка контроллеров камеры
    */
   setupControls() {
-    this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+    if (!window.OrbitControls) {
+      console.error('❌ OrbitControls не загружен');
+      return;
+    }
     
-    // Настройки элементов управления
+    this.controls = new window.OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.05;
-    this.controls.screenSpacePanning = false;
-    this.controls.minDistance = 1;
-    this.controls.maxDistance = 100;
-    this.controls.maxPolarAngle = Math.PI;
+    this.controls.enableZoom = true;
+    this.controls.enableRotate = true;
+    this.controls.enablePan = true;
+    this.controls.autoRotate = false;
+    this.controls.autoRotateSpeed = 0.5;
     
-    // События элементов управления
-    this.controls.addEventListener('change', () => {
-      if (!this.isAnimating) {
-        this.render();
-      }
-    });
+    console.log('✅ OrbitControls инициализированы');
   }
 
   /**
-   * Настройка вспомогательных элементов
+   * Настройка вспомогательных объектов
    */
   setupHelpers() {
     // Сетка
-    this.helpers.grid = new THREE.GridHelper(
-      this.settings.gridSize, 
-      this.settings.gridDivisions, 
-      0x888888, 
-      0x444444
-    );
-    this.helpers.grid.visible = this.settings.enableGrid;
-    this.scene.add(this.helpers.grid);
+    if (this.settings.enableGrid) {
+      this.helpers.grid = new THREE.GridHelper(
+        this.settings.gridSize, 
+        this.settings.gridDivisions,
+        0x888888,
+        0x444444
+      );
+      this.scene.add(this.helpers.grid);
+    }
 
     // Оси координат
-    this.helpers.axes = new THREE.AxesHelper(5);
-    this.helpers.axes.visible = this.settings.enableAxes;
-    this.scene.add(this.helpers.axes);
-
-    // Плоскость для теней
-    if (this.settings.enableShadows) {
-      const planeGeometry = new THREE.PlaneGeometry(100, 100);
-      const planeMaterial = new THREE.ShadowMaterial({ opacity: 0.2 });
-      this.helpers.shadowPlane = new THREE.Mesh(planeGeometry, planeMaterial);
-      this.helpers.shadowPlane.rotation.x = -Math.PI / 2;
-      this.helpers.shadowPlane.position.y = -0.01;
-      this.helpers.shadowPlane.receiveShadow = true;
-      this.scene.add(this.helpers.shadowPlane);
+    if (this.settings.enableAxes) {
+      this.helpers.axes = new THREE.AxesHelper(5);
+      this.scene.add(this.helpers.axes);
     }
   }
 
@@ -197,42 +179,59 @@ class Viewer3D {
    */
   setupEventListeners() {
     // Изменение размера окна
-    window.addEventListener('resize', () => {
-      this.onWindowResize();
-    });
+    window.addEventListener('resize', this.handleResize.bind(this));
 
-    // Кнопки управления
+    // Обработчики кнопок управления
     const resetCameraBtn = document.getElementById('resetCamera');
-    if (resetCameraBtn) {
-      resetCameraBtn.addEventListener('click', () => {
-        this.resetCamera();
-      });
-    }
-
     const toggleWireframeBtn = document.getElementById('toggleWireframe');
-    if (toggleWireframeBtn) {
-      toggleWireframeBtn.addEventListener('click', () => {
-        this.toggleWireframe();
-      });
-    }
-
     const toggleGridBtn = document.getElementById('toggleGrid');
-    if (toggleGridBtn) {
-      toggleGridBtn.addEventListener('click', () => {
-        this.toggleGrid();
-      });
+
+    if (resetCameraBtn) {
+      resetCameraBtn.addEventListener('click', this.resetCamera.bind(this));
     }
 
-    console.log('🎮 Обработчики событий настроены');
+    if (toggleWireframeBtn) {
+      toggleWireframeBtn.addEventListener('click', this.toggleWireframe.bind(this));
+    }
+
+    if (toggleGridBtn) {
+      toggleGridBtn.addEventListener('click', this.toggleGrid.bind(this));
+    }
+  }
+
+  /**
+   * Запуск цикла рендеринга
+   */
+  startRenderLoop() {
+    const animate = () => {
+      this.animationId = requestAnimationFrame(animate);
+      
+      if (this.controls) {
+        this.controls.update();
+      }
+      
+      this.renderer.render(this.scene, this.camera);
+    };
+    
+    animate();
+    console.log('🔄 Цикл рендеринга запущен');
+  }
+
+  /**
+   * Остановка рендеринга
+   */
+  stopRenderLoop() {
+    if (this.animationId) {
+      cancelAnimationFrame(this.animationId);
+      this.animationId = null;
+    }
   }
 
   /**
    * Обработка изменения размера окна
    */
-  onWindowResize() {
-    if (!this.camera || !this.renderer || !this.container) {
-      return;
-    }
+  handleResize() {
+    if (!this.camera || !this.renderer) return;
 
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
@@ -241,199 +240,18 @@ class Viewer3D {
     this.camera.updateProjectionMatrix();
 
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-
-    this.render();
   }
 
   /**
-   * Загрузка FBX модели
-   */
-  async loadModel(modelPath) {
-    if (!this.isInitialized) {
-      console.error('❌ 3D Viewer не инициализирован');
-      return false;
-    }
-
-    try {
-      console.log('📥 Загрузка модели:', modelPath);
-      
-      // Удаляем предыдущую модель
-      this.clearModel();
-      
-      // Показываем индикатор загрузки
-      this.showLoadingIndicator(true);
-      
-      const loader = new THREE.FBXLoader();
-      
-      return new Promise((resolve, reject) => {
-        loader.load(
-          modelPath,
-          (object) => {
-            this.onModelLoaded(object);
-            resolve(true);
-          },
-          (progress) => {
-            const percentComplete = (progress.loaded / progress.total) * 100;
-            console.log('📥 Загрузка модели:', Math.round(percentComplete) + '%');
-          },
-          (error) => {
-            console.error('❌ Ошибка загрузки модели:', error);
-            this.showLoadingIndicator(false);
-            reject(error);
-          }
-        );
-      });
-
-    } catch (error) {
-      console.error('❌ Ошибка при загрузке модели:', error);
-      this.showLoadingIndicator(false);
-      return false;
-    }
-  }
-
-  /**
-   * Обработка загруженной модели
-   */
-  onModelLoaded(object) {
-    console.log('✅ Модель загружена:', object);
-    
-    this.currentModel = object;
-    
-    // Настройка материалов и теней
-    this.setupModelMaterials(object);
-    
-    // Центрирование модели
-    this.centerModel(object);
-    
-    // Добавление в сцену
-    this.scene.add(object);
-    
-    // Настройка камеры для модели
-    this.fitModelInView(object);
-    
-    this.showLoadingIndicator(false);
-    
-    console.log('✅ Модель успешно добавлена в сцену');
-  }
-
-  /**
-   * Настройка материалов модели
-   */
-  setupModelMaterials(object) {
-    object.traverse((child) => {
-      if (child.isMesh) {
-        // Включаем тени
-        child.castShadow = this.settings.enableShadows;
-        child.receiveShadow = this.settings.enableShadows;
-        
-        // Настройка материала
-        if (child.material) {
-          if (Array.isArray(child.material)) {
-            child.material.forEach(material => {
-              this.configureMaterial(material);
-            });
-          } else {
-            this.configureMaterial(child.material);
-          }
-        }
-      }
-    });
-  }
-
-  /**
-   * Настройка индивидуального материала
-   */
-  configureMaterial(material) {
-    if (material.isMeshBasicMaterial) {
-      // Конвертируем в более реалистичный материал
-      const newMaterial = new THREE.MeshLambertMaterial({
-        color: material.color,
-        map: material.map,
-        transparent: material.transparent,
-        opacity: material.opacity
-      });
-      return newMaterial;
-    }
-    
-    // Для других типов материалов просто включаем нужные свойства
-    material.needsUpdate = true;
-    return material;
-  }
-
-  /**
-   * Центрирование модели
-   */
-  centerModel(object) {
-    const box = new THREE.Box3().setFromObject(object);
-    const center = box.getCenter(new THREE.Vector3());
-    
-    object.position.x = -center.x;
-    object.position.y = -box.min.y;
-    object.position.z = -center.z;
-  }
-
-  /**
-   * Подгонка камеры под размер модели
-   */
-  fitModelInView(object) {
-    const box = new THREE.Box3().setFromObject(object);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    
-    const maxDim = Math.max(size.x, size.y, size.z);
-    const fov = this.camera.fov * (Math.PI / 180);
-    let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2));
-    
-    cameraZ *= 1.5; // Отступ
-    
-    this.camera.position.set(cameraZ, cameraZ, cameraZ);
-    this.camera.lookAt(center);
-    
-    this.controls.target.copy(center);
-    this.controls.update();
-    
-    console.log('📐 Камера настроена для модели');
-  }
-
-  /**
-   * Очистка текущей модели
-   */
-  clearModel() {
-    if (this.currentModel) {
-      this.scene.remove(this.currentModel);
-      
-      // Очистка геометрии и материалов
-      this.currentModel.traverse((child) => {
-        if (child.geometry) {
-          child.geometry.dispose();
-        }
-        if (child.material) {
-          if (Array.isArray(child.material)) {
-            child.material.forEach(material => material.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
-      
-      this.currentModel = null;
-      console.log('🗑️ Предыдущая модель удалена');
-    }
-  }
-
-  /**
-   * Сброс камеры
+   * Сброс камеры в исходное положение
    */
   resetCamera() {
-    if (this.currentModel) {
-      this.fitModelInView(this.currentModel);
-    } else {
-      this.camera.position.set(10, 10, 10);
-      this.camera.lookAt(0, 0, 0);
-      this.controls.target.set(0, 0, 0);
-    }
-    this.controls.update();
+    if (!this.camera || !this.controls) return;
+
+    this.camera.position.set(5, 5, 5);
+    this.camera.lookAt(0, 0, 0);
+    this.controls.reset();
+
     console.log('📷 Камера сброшена');
   }
 
@@ -461,8 +279,8 @@ class Viewer3D {
     if (btn) {
       btn.classList.toggle('active', this.settings.enableWireframe);
     }
-    
-    console.log('🔗 Каркасный режим:', this.settings.enableWireframe);
+
+    console.log(`🔲 Каркасный режим: ${this.settings.enableWireframe ? 'включен' : 'выключен'}`);
   }
 
   /**
@@ -479,90 +297,138 @@ class Viewer3D {
     if (btn) {
       btn.classList.toggle('active', this.settings.enableGrid);
     }
-    
-    console.log('📐 Сетка:', this.settings.enableGrid);
+
+    console.log(`⚏ Сетка: ${this.settings.enableGrid ? 'показана' : 'скрыта'}`);
   }
 
   /**
-   * Показ/скрытие индикатора загрузки
+   * Загрузка FBX модели
    */
-  showLoadingIndicator(show) {
-    // Здесь можно добавить индикатор загрузки
-    console.log(show ? '⏳ Загрузка...' : '✅ Загрузка завершена');
-  }
+  async loadModel(url) {
+    if (!window.FBXLoader) {
+      throw new Error('FBXLoader не загружен');
+    }
 
-  /**
-   * Цикл рендеринга
-   */
-  startRenderLoop() {
-    const animate = () => {
-      this.animationId = requestAnimationFrame(animate);
+    return new Promise((resolve, reject) => {
+      const loader = new THREE.FBXLoader();
       
-      if (this.controls) {
-        this.controls.update();
+      loader.load(
+        url,
+        (object) => {
+          // Удаляем предыдущую модель
+          if (this.currentModel) {
+            this.scene.remove(this.currentModel);
+          }
+
+          // Настраиваем новую модель
+          this.currentModel = object;
+          this.setupModel(this.currentModel);
+          this.scene.add(this.currentModel);
+          
+          // Центрируем камеру на модель
+          this.centerCameraOnModel();
+          
+          console.log('✅ FBX модель загружена:', url);
+          resolve(this.currentModel);
+        },
+        (progress) => {
+          const percentage = (progress.loaded / progress.total) * 100;
+          console.log(`📥 Загрузка модели: ${percentage.toFixed(1)}%`);
+        },
+        (error) => {
+          console.error('❌ Ошибка загрузки модели:', error);
+          reject(error);
+        }
+      );
+    });
+  }
+
+  /**
+   * Настройка загруженной модели
+   */
+  setupModel(model) {
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    // Центрируем модель
+    model.position.sub(center);
+
+    // Настраиваем материалы и тени
+    model.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        
+        if (child.material) {
+          // Применяем настройки материала
+          if (Array.isArray(child.material)) {
+            child.material.forEach(material => {
+              material.wireframe = this.settings.enableWireframe;
+            });
+          } else {
+            child.material.wireframe = this.settings.enableWireframe;
+          }
+        }
       }
-      
-      this.render();
-    };
-    
-    animate();
-    console.log('🔄 Цикл рендеринга запущен');
+    });
+
+    console.log('🔧 Модель настроена, размер:', size);
   }
 
   /**
-   * Рендеринг сцены
+   * Центрирование камеры на модель
    */
-  render() {
-    if (this.renderer && this.scene && this.camera) {
-      this.renderer.render(this.scene, this.camera);
+  centerCameraOnModel() {
+    if (!this.currentModel || !this.camera || !this.controls) return;
+
+    const box = new THREE.Box3().setFromObject(this.currentModel);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    const distance = Math.max(size.x, size.y, size.z) * 2;
+    
+    this.camera.position.set(
+      center.x + distance,
+      center.y + distance,
+      center.z + distance
+    );
+    
+    this.camera.lookAt(center);
+    this.controls.target.copy(center);
+    this.controls.update();
+
+    console.log('📷 Камера центрирована на модель');
+  }
+
+  /**
+   * Очистка сцены
+   */
+  clear() {
+    if (this.currentModel) {
+      this.scene.remove(this.currentModel);
+      this.currentModel = null;
     }
   }
 
   /**
-   * Получение текущей модели
-   */
-  getCurrentModel() {
-    return this.currentModel;
-  }
-
-  /**
-   * Проверка инициализации
-   */
-  isReady() {
-    return this.isInitialized;
-  }
-
-  /**
-   * Уничтожение просмотрщика
+   * Освобождение ресурсов
    */
   dispose() {
-    if (this.animationId) {
-      cancelAnimationFrame(this.animationId);
-    }
+    this.stopRenderLoop();
     
-    this.clearModel();
+    if (this.currentModel) {
+      this.scene.remove(this.currentModel);
+    }
     
     if (this.renderer) {
       this.renderer.dispose();
-      this.container?.removeChild(this.renderer.domElement);
-    }
-    
-    if (this.controls) {
-      this.controls.dispose();
     }
     
     this.isInitialized = false;
-    console.log('🗑️ 3D Viewer уничтожен');
+    console.log('🗑️ 3D Viewer освобожден');
   }
 }
 
-// Инициализация при загрузке DOM
-document.addEventListener('DOMContentLoaded', () => {
-  window.viewer3d = new Viewer3D();
-  window.viewer3d.init();
-});
-
-// Экспорт для использования в других модулях
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = Viewer3D;
-}
+// Экспорт по умолчанию
+export default Viewer3D;

@@ -27,15 +27,27 @@ const storage = multer.diskStorage({
   }
 });
 
-// Фильтр файлов - разрешаем только .max файлы
+// Фильтр файлов - поддерживаемые форматы Autodesk FBX Converter
 const fileFilter = (req, file, cb) => {
-  const allowedExtensions = ['.max'];
+  const allowedExtensions = [
+    '.max',   // ✅ 3ds Max (через FBX Converter) - ОСНОВНОЙ!
+    '.3ds',   // ✅ 3D Studio (старый формат)
+    '.fbx',   // ✅ Autodesk FBX
+    '.obj',   // ✅ Wavefront OBJ
+    '.dae'    // ✅ COLLADA
+  ];
   const fileExtension = path.extname(file.originalname).toLowerCase();
   
+  console.log('📁 Загружаемый файл:', file.originalname, 'Расширение:', fileExtension);
+  
   if (allowedExtensions.includes(fileExtension)) {
+    if (fileExtension === '.max') {
+      console.log('✅ .MAX файл - будет конвертирован через Autodesk FBX Converter');
+    }
     cb(null, true);
   } else {
-    cb(new Error(`Недопустимое расширение файла. Разрешены только: ${allowedExtensions.join(', ')}`), false);
+    console.error('❌ Недопустимое расширение:', fileExtension);
+    cb(new Error(`Поддерживаются форматы: ${allowedExtensions.join(', ')}\n🔧 Для .MAX файлов требуется Autodesk FBX Converter`), false);
   }
 };
 
@@ -44,7 +56,7 @@ const upload = multer({
   storage: storage,
   fileFilter: fileFilter,
   limits: {
-    fileSize: 100 * 1024 * 1024, // 100 МБ максимум
+    fileSize: 2 * 1024 * 1024 * 1024, // 2 GB максимум
     files: 1 // Одновременно только один файл
   }
 });
@@ -88,79 +100,53 @@ router.post('/upload', upload.single('model'), async (req, res) => {
       fileSize: req.file.size
     });
 
-    // Запускаем конвертацию асинхронно
-    try {
-      console.log(`🔄 Начинаем конвертацию: ${modelId}`);
-      
-      // Уведомляем клиентов о начале конвертации
-      if (global.socketIo) {
-        global.socketIo.emit('upload-completed', {
+    // Запускаем конвертацию асинхронно в фоновом режиме
+    console.log(`🚀 Запускаем фоновую конвертацию для ${modelId}`);
+    
+    (async () => {
+      try {
+        console.log(`🔄 Начинаем конвертацию: ${modelId}`);
+        
+        // Обновляем статус модели на "converting"
+        await updateModelStatus(modelId, originalName, uploadedFilePath, req.file.size, 'converting');
+        console.log(`📝 Статус обновлен на 'converting': ${modelId}`);
+        
+        console.log(`🔧 Вызываем Blender конвертер...`);
+        const conversionResult = await converter.convertModel(
+          uploadedFilePath,
+          convertedDir,
           modelId,
-          originalName,
-          fileSize: req.file.size
-        });
-      }
-
-      const conversionResult = await converter.convertToFbx(
-        uploadedFilePath,
-        convertedDir,
-        modelId,
-        global.socketIo
-      );
-
-      if (conversionResult.success) {
-        console.log(`✅ Конвертация завершена успешно: ${modelId}`);
-        
-        // Сохраняем информацию о сконвертированной модели
-        const modelsInfoPath = path.join(__dirname, '..', '..', 'uploads', 'models.json');
-        let modelsData = [];
-        
-        // Загружаем существующие данные
-        if (await fs.pathExists(modelsInfoPath)) {
-          try {
-            const existingData = await fs.readJson(modelsInfoPath);
-            if (Array.isArray(existingData)) {
-              modelsData = existingData;
-            }
-          } catch (error) {
-            console.warn('⚠️ Не удалось загрузить существующие данные моделей:', error.message);
+          function(modelId, status, message) {
+            console.log(`📡 Статус конвертации ${modelId}: ${status} - ${message}`);
+            updateModelStatus(modelId, originalName, uploadedFilePath, req.file.size, status, null, message)
+              .catch(err => console.error('Ошибка обновления статуса:', err));
           }
+        );
+
+        console.log(`🎯 Результат конвертации для ${modelId}:`, conversionResult);
+
+        if (conversionResult.success) {
+          console.log(`✅ Конвертация завершена успешно: ${modelId}`);
+          
+          // Обновляем статус на "converted"
+          await updateModelStatus(modelId, originalName, uploadedFilePath, req.file.size, 'converted', conversionResult);
+          console.log(`📝 Статус обновлен на 'converted': ${modelId}`);
+          
+        } else {
+          console.error(`❌ Ошибка конвертации: ${modelId}`);
+          await updateModelStatus(modelId, originalName, uploadedFilePath, req.file.size, 'error');
         }
 
-        // Добавляем новую модель
-        const modelRecord = {
-          id: modelId,
-          originalName: originalName,
-          uploadedAt: modelInfo.uploadedAt,
-          status: 'converted',
-          originalPath: uploadedFilePath,
-          convertedPath: `/uploads/converted/${modelId}.fbx`,
-          originalSize: req.file.size,
-          convertedSize: conversionResult.fileSize,
-          isDemo: conversionResult.isDemo || false
-        };
-
-        modelsData.push(modelRecord);
-
-        // Сохраняем обновленные данные
-        await fs.writeJson(modelsInfoPath, modelsData, { spaces: 2 });
+      } catch (conversionError) {
+        console.error(`❌ Ошибка процесса конвертации: ${conversionError.message}`);
+        console.error(`❌ Stack trace:`, conversionError.stack);
         
-        console.log(`💾 Информация о модели сохранена: ${modelId}`);
-
-      } else {
-        console.error(`❌ Ошибка конвертации: ${modelId}`);
+        // Обновляем статус на "error"
+        await updateModelStatus(modelId, originalName, uploadedFilePath, req.file.size, 'error', null, conversionError.message);
       }
-
-    } catch (conversionError) {
-      console.error(`❌ Ошибка процесса конвертации: ${conversionError.message}`);
-      
-      if (global.socketIo) {
-        global.socketIo.emit('conversion-failed', {
-          modelId,
-          error: conversionError.message
-        });
-      }
-    }
+    })().catch(error => {
+      console.error(`💥 Критическая ошибка в фоновой конвертации:`, error);
+    });
 
   } catch (error) {
     console.error('❌ Ошибка обработки загрузки:', error);
@@ -240,7 +226,7 @@ router.use((error, req, res, next) => {
     if (error.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({
         success: false,
-        message: 'Файл слишком большой. Максимальный размер: 100 МБ'
+        message: 'Файл слишком большой. Максимальный размер: 2 GB'
       });
     }
     if (error.code === 'LIMIT_FILE_COUNT') {
@@ -260,5 +246,58 @@ router.use((error, req, res, next) => {
 
   next(error);
 });
+
+// Функция для обновления статуса модели
+async function updateModelStatus(modelId, originalName, originalPath, originalSize, status, conversionResult = null, error = null) {
+  const modelsInfoPath = path.join(__dirname, '..', '..', 'uploads', 'models.json');
+  let modelsData = [];
+  
+  // Загружаем существующие данные
+  if (await fs.pathExists(modelsInfoPath)) {
+    try {
+      const existingData = await fs.readJson(modelsInfoPath);
+      if (Array.isArray(existingData)) {
+        modelsData = existingData;
+      }
+    } catch (error) {
+      console.warn('⚠️ Не удалось загрузить существующие данные моделей:', error.message);
+    }
+  }
+
+  // Ищем существующую запись или создаем новую
+  let modelIndex = modelsData.findIndex(m => m.id === modelId);
+  
+  const modelRecord = {
+    id: modelId,
+    originalName: originalName,
+    uploadedAt: new Date().toISOString(),
+    status: status,
+    originalPath: originalPath,
+    originalSize: originalSize
+  };
+
+  if (status === 'converted' && conversionResult) {
+    modelRecord.convertedPath = `/uploads/converted/${modelId}.fbx`;
+    modelRecord.convertedSize = conversionResult.fileSize;
+    modelRecord.isDemo = conversionResult.isDemo || false;
+  }
+
+  if (status === 'error' && error) {
+    modelRecord.error = error;
+  }
+
+  if (modelIndex !== -1) {
+    // Обновляем существующую запись
+    modelsData[modelIndex] = { ...modelsData[modelIndex], ...modelRecord };
+  } else {
+    // Добавляем новую запись
+    modelsData.push(modelRecord);
+  }
+
+  // Сохраняем обновленные данные
+  await fs.writeJson(modelsInfoPath, modelsData, { spaces: 2 });
+  
+  console.log(`💾 Статус модели обновлен: ${modelId} -> ${status}`);
+}
 
 module.exports = router;

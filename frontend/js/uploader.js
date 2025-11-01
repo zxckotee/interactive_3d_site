@@ -1,212 +1,264 @@
 /**
  * Модуль загрузки файлов
- * Обрабатывает загрузку .max файлов и отслеживает прогресс
+ * Обеспечивает загрузку .max файлов на сервер для конвертации
  */
 
-class FileUploader {
+class Uploader {
   constructor() {
+    this.fileInput = null;
+    this.uploadZone = null;
+    this.uploadModal = null;
     this.isUploading = false;
     this.currentUpload = null;
-    this.modal = null;
-    this.fileInput = null;
+    
+    this.maxFileSize = 2 * 1024 * 1024 * 1024; // 2 GB
+    this.allowedExtensions = ['.max'];
     
     this.init();
   }
 
   /**
-   * Инициализация компонента
+   * Инициализация загрузчика
    */
   init() {
-    // Получаем элементы DOM
-    this.modal = document.getElementById('uploadModal');
-    this.fileInput = document.getElementById('fileInput');
-    this.uploadZone = document.getElementById('uploadZone');
-    this.uploadContent = document.getElementById('uploadContent');
-    this.uploadProgress = document.getElementById('uploadProgress');
-    
-    // Привязываем обработчики событий
-    this.bindEvents();
+    this.setupElements();
+    this.setupEventListeners();
+    this.setupDragAndDrop();
     
     console.log('📤 Модуль загрузки инициализирован');
   }
 
   /**
-   * Привязка обработчиков событий
+   * Настройка элементов DOM
    */
-  bindEvents() {
-    // Кнопки открытия модала загрузки
-    const uploadBtns = ['uploadBtn', 'welcomeUploadBtn'];
-    uploadBtns.forEach(btnId => {
-      const btn = document.getElementById(btnId);
-      if (btn) {
-        btn.addEventListener('click', () => this.openModal());
-      }
-    });
+  setupElements() {
+    this.fileInput = document.getElementById('fileInput');
+    this.uploadZone = document.getElementById('uploadZone');
+    this.uploadModal = document.getElementById('uploadModal');
+    
+    if (!this.fileInput || !this.uploadZone || !this.uploadModal) {
+      console.error('❌ Не все элементы загрузчика найдены');
+      return;
+    }
+  }
 
-    // Закрытие модала
-    const closeBtn = document.getElementById('closeUploadModal');
-    if (closeBtn) {
-      closeBtn.addEventListener('click', () => this.closeModal());
+  /**
+   * Настройка обработчиков событий
+   */
+  setupEventListeners() {
+    // Кнопки модального окна (uploadBtn и welcomeUploadBtn обрабатываются в main.js)
+    const closeModal = document.getElementById('closeUploadModal');
+    const browseBtn = document.getElementById('browseBtn');
+
+    if (closeModal) {
+      closeModal.addEventListener('click', () => this.closeModal());
     }
 
-    // Закрытие модала по клику на фон
-    if (this.modal) {
-      this.modal.addEventListener('click', (e) => {
-        if (e.target === this.modal) {
+    if (browseBtn) {
+      browseBtn.addEventListener('click', () => this.selectFile());
+    }
+
+    // Выбор файла
+    if (this.fileInput) {
+      this.fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) {
+          this.handleFile(e.target.files[0]);
+        }
+      });
+    }
+
+    // Закрытие модального окна при клике снаружи
+    if (this.uploadModal) {
+      this.uploadModal.addEventListener('click', (e) => {
+        if (e.target === this.uploadModal) {
           this.closeModal();
         }
       });
     }
-
-    // Кнопка выбора файла
-    const browseBtn = document.getElementById('browseBtn');
-    if (browseBtn) {
-      browseBtn.addEventListener('click', () => {
-        if (this.fileInput) {
-          this.fileInput.click();
-        }
-      });
-    }
-
-    // Изменение файла в input
-    if (this.fileInput) {
-      this.fileInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (file) {
-          this.handleFile(file);
-        }
-      });
-    }
-
-    // Drag & Drop для зоны загрузки
-    if (this.uploadZone) {
-      this.uploadZone.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        this.uploadZone.classList.add('dragover');
-      });
-
-      this.uploadZone.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        this.uploadZone.classList.remove('dragover');
-      });
-
-      this.uploadZone.addEventListener('drop', (e) => {
-        e.preventDefault();
-        this.uploadZone.classList.remove('dragover');
-        
-        const files = Array.from(e.dataTransfer.files);
-        const maxFile = files.find(file => 
-          file.name.toLowerCase().endsWith('.max')
-        );
-        
-        if (maxFile) {
-          this.handleFile(maxFile);
-        } else {
-          this.showError('Пожалуйста, выберите .max файл');
-        }
-      });
-
-      // Клик по зоне загрузки
-      this.uploadZone.addEventListener('click', () => {
-        if (!this.isUploading && this.fileInput) {
-          this.fileInput.click();
-        }
-      });
-    }
-
-    // WebSocket события для отслеживания прогресса
-    window.api.on('conversion-started', (data) => {
-      this.onConversionStarted(data);
-    });
-
-    window.api.on('conversion-progress', (data) => {
-      this.onConversionProgress(data);
-    });
-
-    window.api.on('conversion-completed', (data) => {
-      this.onConversionCompleted(data);
-    });
-
-    window.api.on('conversion-failed', (data) => {
-      this.onConversionFailed(data);
-    });
   }
 
   /**
-   * Открытие модала загрузки
+   * Настройка drag and drop
+   */
+  setupDragAndDrop() {
+    if (!this.uploadZone) return;
+
+    // Предотвращаем стандартное поведение браузера
+    const preventDefault = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    // Добавляем визуальные эффекты при перетаскивании
+    const addDragClass = () => {
+      this.uploadZone.classList.add('drag-over');
+    };
+
+    const removeDragClass = () => {
+      this.uploadZone.classList.remove('drag-over');
+    };
+
+    // События для drag and drop
+    this.uploadZone.addEventListener('drag', preventDefault);
+    this.uploadZone.addEventListener('dragstart', preventDefault);
+    this.uploadZone.addEventListener('dragend', preventDefault);
+    this.uploadZone.addEventListener('dragover', (e) => {
+      preventDefault(e);
+      addDragClass();
+    });
+    this.uploadZone.addEventListener('dragenter', (e) => {
+      preventDefault(e);
+      addDragClass();
+    });
+    this.uploadZone.addEventListener('dragleave', (e) => {
+      preventDefault(e);
+      removeDragClass();
+    });
+
+    this.uploadZone.addEventListener('drop', (e) => {
+      preventDefault(e);
+      removeDragClass();
+      
+      const files = e.dataTransfer.files;
+      if (files.length > 0) {
+        this.handleFile(files[0]);
+      }
+    });
+
+    // Добавляем CSS для drag and drop
+    this.addDragDropStyles();
+  }
+
+  /**
+   * Добавление стилей для drag and drop
+   */
+  addDragDropStyles() {
+    if (document.getElementById('uploader-styles')) return;
+
+    const styles = document.createElement('style');
+    styles.id = 'uploader-styles';
+    styles.textContent = `
+      .upload-zone {
+        transition: all 0.3s ease;
+        cursor: pointer;
+      }
+
+      .upload-zone:hover {
+        border-color: #007bff;
+        background: rgba(0, 123, 255, 0.05);
+      }
+
+      .upload-zone.drag-over {
+        border-color: #28a745;
+        background: rgba(40, 167, 69, 0.1);
+        transform: scale(1.02);
+      }
+
+      .upload-progress {
+        transition: opacity 0.3s ease;
+      }
+
+      .progress-bar {
+        background: #e9ecef;
+        border-radius: 4px;
+        overflow: hidden;
+        height: 8px;
+      }
+
+      .progress-fill {
+        background: linear-gradient(90deg, #007bff, #0056b3);
+        height: 100%;
+        transition: width 0.3s ease;
+        border-radius: 4px;
+      }
+    `;
+    
+    document.head.appendChild(styles);
+  }
+
+  /**
+   * Открытие модального окна
    */
   openModal() {
-    if (this.modal) {
-      this.modal.classList.add('visible');
-      this.resetModal();
+    if (this.uploadModal) {
+      this.uploadModal.style.display = 'flex';
+      // Добавляем небольшую задержку для анимации
+      setTimeout(() => {
+        this.uploadModal.classList.add('visible');
+      }, 10);
+      this.resetUploadState();
     }
   }
 
   /**
-   * Закрытие модала загрузки
+   * Закрытие модального окна
    */
   closeModal() {
-    if (this.modal && !this.isUploading) {
-      this.modal.classList.remove('visible');
-      this.resetModal();
+    if (this.uploadModal && !this.isUploading) {
+      this.uploadModal.classList.remove('visible');
+      // Скрываем после анимации
+      setTimeout(() => {
+        this.uploadModal.style.display = 'none';
+      }, 300);
+      this.resetUploadState();
     }
   }
 
   /**
-   * Сброс состояния модала
+   * Сброс состояния загрузки
    */
-  resetModal() {
-    if (this.uploadContent) {
-      this.uploadContent.style.display = 'block';
-    }
-    if (this.uploadProgress) {
-      this.uploadProgress.style.display = 'none';
-    }
+  resetUploadState() {
+    this.isUploading = false;
+    this.currentUpload = null;
+    
+    const uploadContent = document.getElementById('uploadContent');
+    const uploadProgress = document.getElementById('uploadProgress');
+    
+    if (uploadContent) uploadContent.style.display = 'block';
+    if (uploadProgress) uploadProgress.style.display = 'none';
+    
     if (this.fileInput) {
       this.fileInput.value = '';
     }
-    this.currentUpload = null;
+  }
+
+  /**
+   * Выбор файла через диалог
+   */
+  selectFile() {
+    if (this.fileInput) {
+      this.fileInput.click();
+    }
   }
 
   /**
    * Обработка выбранного файла
    */
   async handleFile(file) {
-    // Валидация файла
-    if (!this.validateFile(file)) {
+    // Проверяем файл
+    const validation = this.validateFile(file);
+    if (!validation.valid) {
+      if (window.notifications) {
+        window.notifications.error('Ошибка файла', validation.error);
+      }
       return;
     }
 
-    console.log('📁 Выбран файл для загрузки:', file.name);
-
+    console.log('📁 Выбран файл:', file.name);
+    
     try {
-      this.isUploading = true;
-      this.showUploadProgress();
-      
-      this.updateProgress('Подготовка к загрузке...', 0);
-
-      // Загрузка файла
-      const result = await window.api.uploadFile(file, (progress) => {
-        this.updateProgress(`Загрузка файла... ${Math.round(progress)}%`, progress);
-      });
-
-      console.log('✅ Файл успешно загружен:', result);
-      
-      this.currentUpload = {
-        modelId: result.modelId,
-        originalName: result.originalName,
-        fileSize: result.fileSize
-      };
-
-      this.updateProgress('Файл загружен, ожидаем начала конвертации...', 100);
-
-      // Показуем уведомление об успешной загрузке
-      window.notifications.show('success', 'Загрузка завершена', 
-        `Файл ${result.originalName} успешно загружен. Начинаем конвертацию...`);
-
+      await this.uploadFile(file);
     } catch (error) {
       console.error('❌ Ошибка загрузки файла:', error);
-      this.handleUploadError(error);
+      
+      if (window.notifications) {
+        window.notifications.error(
+          'Ошибка загрузки', 
+          'Не удалось загрузить файл. Попробуйте еще раз.'
+        );
+      }
+      
+      this.resetUploadState();
     }
   }
 
@@ -214,186 +266,197 @@ class FileUploader {
    * Валидация файла
    */
   validateFile(file) {
-    // Проверка расширения
-    if (!file.name.toLowerCase().endsWith('.max')) {
-      this.showError('Неподдерживаемый формат файла. Поддерживаются только .max файлы');
-      return false;
+    // Проверяем расширение
+    const extension = '.' + file.name.split('.').pop().toLowerCase();
+    if (!this.allowedExtensions.includes(extension)) {
+      return {
+        valid: false,
+        error: `Поддерживаются только файлы: ${this.allowedExtensions.join(', ')}`
+      };
     }
 
-    // Проверка размера (100 МБ)
-    const maxSize = 100 * 1024 * 1024;
-    if (file.size > maxSize) {
-      this.showError(`Файл слишком большой. Максимальный размер: ${window.api.formatFileSize(maxSize)}`);
-      return false;
+    // Проверяем размер
+    if (file.size > this.maxFileSize) {
+      return {
+        valid: false,
+        error: `Размер файла не должен превышать ${this.formatFileSize(this.maxFileSize)}`
+      };
     }
 
-    // Проверка, что файл не пустой
-    if (file.size === 0) {
-      this.showError('Файл не может быть пустым');
-      return false;
+    return { valid: true };
+  }
+
+  /**
+   * Загрузка файла на сервер
+   */
+  async uploadFile(file) {
+    if (this.isUploading) {
+      console.warn('⚠️ Уже идет процесс загрузки');
+      return;
     }
 
-    return true;
+    this.isUploading = true;
+    this.showUploadProgress();
+
+    try {
+      // Проверяем доступность API
+      if (!window.api) {
+        throw new Error('API не инициализирован');
+      }
+
+      // Загружаем файл с отслеживанием прогресса
+      const result = await window.api.uploadFile(file, (progress) => {
+        this.updateProgress(progress, 'Загрузка файла...');
+      });
+
+      console.log('✅ Файл успешно загружен:', result);
+
+      // Показываем успех загрузки
+      this.updateProgress(100, 'Файл загружен! Начинаем конвертацию...');
+      
+      if (window.notifications) {
+        window.notifications.success(
+          'Файл загружен!',
+          'Начинаем конвертацию в FBX формат'
+        );
+      }
+
+      // Начинаем отслеживание конвертации
+      if (result.modelId) {
+        await this.trackConversion(result.modelId);
+      }
+
+      // Закрываем модальное окно
+      setTimeout(() => {
+        this.closeModal();
+        // Обновляем список моделей
+        if (window.modelsManager) {
+          window.modelsManager.refresh();
+        }
+      }, 1000);
+
+      return result;
+      
+    } catch (error) {
+      console.error('❌ Ошибка загрузки:', error);
+      throw error;
+    }
   }
 
   /**
    * Показ прогресса загрузки
    */
   showUploadProgress() {
-    if (this.uploadContent) {
-      this.uploadContent.style.display = 'none';
-    }
-    if (this.uploadProgress) {
-      this.uploadProgress.style.display = 'block';
-    }
+    const uploadContent = document.getElementById('uploadContent');
+    const uploadProgress = document.getElementById('uploadProgress');
+    
+    if (uploadContent) uploadContent.style.display = 'none';
+    if (uploadProgress) uploadProgress.style.display = 'block';
+    
+    this.updateProgress(0, 'Подготовка к загрузке...');
   }
 
   /**
    * Обновление прогресса
    */
-  updateProgress(message, percent, details = '') {
-    const progressTitle = document.getElementById('progressTitle');
-    const progressText = document.getElementById('progressText');
+  updateProgress(percentage, message = '') {
     const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
     const progressDetails = document.getElementById('progressDetails');
-
-    if (progressTitle) {
-      progressTitle.textContent = message;
+    
+    if (progressFill) {
+      progressFill.style.width = percentage + '%';
     }
     
     if (progressText) {
-      progressText.textContent = `${Math.round(percent)}%`;
+      progressText.textContent = Math.round(percentage) + '%';
     }
     
-    if (progressFill) {
-      progressFill.style.width = `${percent}%`;
+    if (progressDetails && message) {
+      progressDetails.innerHTML = `<small>${message}</small>`;
     }
+  }
+
+  /**
+   * Отслеживание прогресса конвертации
+   */
+  async trackConversion(modelId) {
+    let attempts = 0;
+    const maxAttempts = 30; // 60 секунд максимум (30 * 2 сек)
     
-    if (progressDetails && details) {
-      progressDetails.innerHTML = `<small>${details}</small>`;
-    }
-  }
-
-  /**
-   * Обработка начала конвертации
-   */
-  onConversionStarted(data) {
-    if (this.currentUpload && data.modelId === this.currentUpload.modelId) {
-      this.updateProgress(data.stage || 'Начало конвертации...', 100);
-      console.log('🔄 Конвертация начата для:', data.modelId);
-    }
-  }
-
-  /**
-   * Обработка прогресса конвертации
-   */
-  onConversionProgress(data) {
-    if (this.currentUpload && data.modelId === this.currentUpload.modelId) {
-      const progress = data.progress || 50;
-      this.updateProgress(
-        data.stage || 'Конвертация в процессе...',
-        progress,
-        data.output ? `<code>${data.output}</code>` : ''
-      );
-      console.log('⏳ Прогресс конвертации:', progress + '%');
-    }
-  }
-
-  /**
-   * Обработка завершения конвертации
-   */
-  onConversionCompleted(data) {
-    if (this.currentUpload && data.modelId === this.currentUpload.modelId) {
-      this.updateProgress('Конвертация завершена!', 100, 
-        data.isDemo ? 'Демо режим: создан пример FBX файла' : 'FBX файл готов к просмотру');
-      
-      console.log('✅ Конвертация завершена успешно');
-      
-      // Показываем уведомление
-      window.notifications.show('success', 'Конвертация завершена', 
-        `Модель ${this.currentUpload.originalName} готова к просмотру`);
-      
-      // Обновляем список моделей
-      if (window.modelsManager) {
-        window.modelsManager.loadModels();
+    const checkStatus = async () => {
+      try {
+        const statusResponse = await window.api.getConversionStatus(modelId);
+        
+        if (statusResponse.success && statusResponse.model) {
+          const status = statusResponse.model.status;
+          
+          if (status === 'converted') {
+            if (window.notifications) {
+              window.notifications.success(
+                'Конвертация завершена!',
+                'Модель готова для просмотра'
+              );
+            }
+            return;
+          } else if (status === 'error') {
+            if (window.notifications) {
+              window.notifications.error(
+                'Ошибка конвертации',
+                'Не удалось сконвертировать модель'
+              );
+            }
+            return;
+          }
+        }
+        
+        // Если конвертация еще идет и не превышено максимальное количество попыток
+        if (attempts < maxAttempts) {
+          attempts++;
+          setTimeout(checkStatus, 2000); // Повторить через 2 секунды
+        } else {
+          if (window.notifications) {
+            window.notifications.warning(
+              'Конвертация занимает больше времени',
+              'Проверьте статус позже'
+            );
+          }
+        }
+        
+      } catch (error) {
+        console.error('❌ Ошибка проверки статуса конвертации:', error);
       }
-
-      // Закрываем модал через 2 секунды
-      setTimeout(() => {
-        this.finishUpload();
-      }, 2000);
-    }
-  }
-
-  /**
-   * Обработка ошибки конвертации
-   */
-  onConversionFailed(data) {
-    if (this.currentUpload && data.modelId === this.currentUpload.modelId) {
-      console.error('❌ Ошибка конвертации:', data.error);
-      this.handleUploadError(new Error(data.error));
-    }
-  }
-
-  /**
-   * Обработка ошибки загрузки
-   */
-  handleUploadError(error) {
-    this.isUploading = false;
+    };
     
-    this.updateProgress('Ошибка!', 0, 
-      `<span style="color: var(--danger-color);">${error.message}</span>`);
-
-    window.notifications.show('error', 'Ошибка загрузки', error.message);
-
-    // Возвращаемся к выбору файла через 3 секунды
-    setTimeout(() => {
-      this.resetModal();
-    }, 3000);
+    // Начинаем проверку через 3 секунды после загрузки
+    setTimeout(checkStatus, 3000);
   }
 
   /**
-   * Завершение загрузки
+   * Форматирование размера файла
    */
-  finishUpload() {
-    this.isUploading = false;
-    this.closeModal();
+  formatFileSize(bytes) {
+    if (bytes === 0) return '0 Байт';
     
-    // Если это первая модель, скрываем welcome screen
-    const welcomeScreen = document.getElementById('welcomeScreen');
-    if (welcomeScreen) {
-      welcomeScreen.style.display = 'none';
-    }
-  }
-
-  /**
-   * Показ ошибки
-   */
-  showError(message) {
-    window.notifications.show('error', 'Ошибка', message);
+    const k = 1024;
+    const sizes = ['Байт', 'КБ', 'МБ', 'ГБ'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   }
 
   /**
    * Получение информации о текущей загрузке
    */
-  getCurrentUpload() {
-    return this.currentUpload;
-  }
-
-  /**
-   * Проверка, выполняется ли загрузка
-   */
-  isCurrentlyUploading() {
-    return this.isUploading;
+  getUploadInfo() {
+    return {
+      isUploading: this.isUploading,
+      currentUpload: this.currentUpload,
+      maxFileSize: this.maxFileSize,
+      allowedExtensions: this.allowedExtensions
+    };
   }
 }
 
-// Инициализация при загрузке DOM
-document.addEventListener('DOMContentLoaded', () => {
-  window.uploader = new FileUploader();
-});
-
-// Экспорт для использования в других модулях
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = FileUploader;
-}
+// Экспорт по умолчанию
+export default Uploader;

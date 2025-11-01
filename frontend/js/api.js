@@ -1,67 +1,12 @@
 /**
  * API модуль для взаимодействия с бэкендом
- * Обеспечивает связь с сервером на порту 6000
+ * Простые HTTP запросы без WebSocket
  */
 
 class API {
   constructor() {
-    this.baseURL = 'http://localhost:6000/api';
-    this.socket = null;
+    this.baseURL = 'http://localhost:3001/api';
     this.eventListeners = new Map();
-    
-    this.initializeSocket();
-  }
-
-  /**
-   * Инициализация WebSocket соединения
-   */
-  initializeSocket() {
-    try {
-      this.socket = io('http://localhost:6000');
-      
-      this.socket.on('connect', () => {
-        console.log('✅ WebSocket соединение установлено');
-        this.emit('socket-connected');
-      });
-
-      this.socket.on('disconnect', () => {
-        console.log('🔌 WebSocket соединение разорвано');
-        this.emit('socket-disconnected');
-      });
-
-      this.socket.on('upload-completed', (data) => {
-        console.log('📤 Загрузка завершена:', data);
-        this.emit('upload-completed', data);
-      });
-
-      this.socket.on('conversion-started', (data) => {
-        console.log('🔄 Конвертация начата:', data);
-        this.emit('conversion-started', data);
-      });
-
-      this.socket.on('conversion-progress', (data) => {
-        console.log('⏳ Прогресс конвертации:', data);
-        this.emit('conversion-progress', data);
-      });
-
-      this.socket.on('conversion-completed', (data) => {
-        console.log('✅ Конвертация завершена:', data);
-        this.emit('conversion-completed', data);
-      });
-
-      this.socket.on('conversion-failed', (data) => {
-        console.error('❌ Ошибка конвертации:', data);
-        this.emit('conversion-failed', data);
-      });
-
-      this.socket.on('model-deleted', (data) => {
-        console.log('🗑️ Модель удалена:', data);
-        this.emit('model-deleted', data);
-      });
-
-    } catch (error) {
-      console.error('❌ Ошибка инициализации WebSocket:', error);
-    }
   }
 
   /**
@@ -78,32 +23,32 @@ class API {
    * Удаление слушателя событий
    */
   off(event, callback) {
-    if (this.eventListeners.has(event)) {
-      const listeners = this.eventListeners.get(event);
-      const index = listeners.indexOf(callback);
-      if (index > -1) {
-        listeners.splice(index, 1);
-      }
+    if (!this.eventListeners.has(event)) return;
+    
+    const listeners = this.eventListeners.get(event);
+    const index = listeners.indexOf(callback);
+    if (index !== -1) {
+      listeners.splice(index, 1);
     }
   }
 
   /**
-   * Вызов событий
+   * Генерация события
    */
-  emit(event, data) {
-    if (this.eventListeners.has(event)) {
-      this.eventListeners.get(event).forEach(callback => {
-        try {
-          callback(data);
-        } catch (error) {
-          console.error(`Ошибка в слушателе события ${event}:`, error);
-        }
-      });
-    }
+  emit(event, data = null) {
+    if (!this.eventListeners.has(event)) return;
+    
+    this.eventListeners.get(event).forEach(callback => {
+      try {
+        callback(data);
+      } catch (error) {
+        console.error('❌ Ошибка в обработчике события:', error);
+      }
+    });
   }
 
   /**
-   * Универсальный метод для HTTP запросов
+   * Базовый метод для HTTP запросов
    */
   async request(endpoint, options = {}) {
     const url = `${this.baseURL}${endpoint}`;
@@ -116,59 +61,84 @@ class API {
     };
 
     try {
+      console.log('📡 API запрос:', url);
       const response = await fetch(url, config);
-      const data = await response.json();
-
+      
       if (!response.ok) {
-        throw new Error(data.message || `HTTP ${response.status}: ${response.statusText}`);
+        throw new Error(`HTTP ошибка: ${response.status} ${response.statusText}`);
       }
 
+      const data = await response.json();
+      console.log('📡 API ответ:', data);
       return data;
+      
     } catch (error) {
-      console.error(`API запрос не выполнен ${endpoint}:`, error);
+      console.error('API запрос не выполнен', endpoint + ':', error);
       throw error;
     }
   }
 
   /**
-   * Загрузка файла на сервер
+   * GET запрос
+   */
+  async get(endpoint) {
+    return this.request(endpoint, { method: 'GET' });
+  }
+
+  /**
+   * POST запрос
+   */
+  async post(endpoint, data) {
+    return this.request(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  /**
+   * DELETE запрос
+   */
+  async delete(endpoint) {
+    return this.request(endpoint, { method: 'DELETE' });
+  }
+
+  /**
+   * Загрузка файла
    */
   async uploadFile(file, onProgress = null) {
+    const formData = new FormData();
+    formData.append('model', file);
+
     return new Promise((resolve, reject) => {
-      const formData = new FormData();
-      formData.append('model', file);
-
       const xhr = new XMLHttpRequest();
-
-      // Отслеживание прогресса
+      
       if (onProgress) {
         xhr.upload.addEventListener('progress', (event) => {
           if (event.lengthComputable) {
-            const percentComplete = (event.loaded / event.total) * 100;
-            onProgress(percentComplete);
+            const progress = Math.round((event.loaded / event.total) * 100);
+            onProgress(progress);
           }
         });
       }
 
       xhr.addEventListener('load', () => {
-        try {
-          const response = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
+        console.log('📤 Ответ загрузки:', xhr.status, xhr.responseText);
+        
+        if (xhr.status === 200) {
+          try {
+            const response = JSON.parse(xhr.responseText);
             resolve(response);
-          } else {
-            reject(new Error(response.message || 'Ошибка загрузки файла'));
+          } catch (error) {
+            reject(new Error('Ошибка парсинга ответа'));
           }
-        } catch (error) {
-          reject(new Error('Ошибка парсинга ответа сервера'));
+        } else {
+          console.error(`❌ Ошибка сервера: ${xhr.status} - ${xhr.responseText}`);
+          reject(new Error(`HTTP ошибка: ${xhr.status}`));
         }
       });
 
       xhr.addEventListener('error', () => {
-        reject(new Error('Ошибка сети при загрузке файла'));
-      });
-
-      xhr.addEventListener('abort', () => {
-        reject(new Error('Загрузка была прервана'));
+        reject(new Error('Ошибка сети'));
       });
 
       xhr.open('POST', `${this.baseURL}/upload`);
@@ -176,121 +146,90 @@ class API {
     });
   }
 
+  // API методы для моделей
+
   /**
    * Получение списка моделей
    */
   async getModels() {
-    return this.request('/models');
+    return this.get('/models');
   }
 
   /**
-   * Получение информации о конкретной модели
+   * Получение информации о модели
    */
-  async getModel(modelId) {
-    return this.request(`/models/${modelId}`);
+  async getModel(id) {
+    return this.get(`/models/${id}`);
   }
 
   /**
    * Удаление модели
    */
-  async deleteModel(modelId) {
-    return this.request(`/models/${modelId}`, {
-      method: 'DELETE'
-    });
+  async deleteModel(id) {
+    return this.delete(`/models/${id}`);
   }
 
   /**
-   * Получение статуса загрузки/конвертации
+   * Получение статуса конвертации
    */
-  async getUploadStatus(modelId) {
-    return this.request(`/upload/status/${modelId}`);
+  async getConversionStatus(id) {
+    return this.get(`/upload/status/${id}`);
   }
 
   /**
-   * Получение статистики
+   * Проверка соединения с сервером
    */
-  async getStats() {
-    return this.request('/stats');
-  }
-
-  /**
-   * Получение статуса конвертера
-   */
-  async getConversionStatus() {
-    return this.request('/conversion/status');
-  }
-
-  /**
-   * Форматирование размера файла
-   */
-  formatFileSize(bytes) {
-    if (bytes === 0) return '0 Байт';
-    
-    const k = 1024;
-    const sizes = ['Байт', 'КБ', 'МБ', 'ГБ', 'ТБ'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  }
-
-  /**
-   * Форматирование даты
-   */
-  formatDate(dateString) {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffInMs = now - date;
-    const diffInDays = Math.floor(diffInMs / (1000 * 60 * 60 * 24));
-
-    if (diffInDays === 0) {
-      return 'Сегодня, ' + date.toLocaleTimeString('ru-RU', { 
-        hour: '2-digit', 
-        minute: '2-digit' 
-      });
-    } else if (diffInDays === 1) {
-      return 'Вчера, ' + date.toLocaleTimeString('ru-RU', { 
-        hour: '2-digit', 
-        minute: '2-digit' 
-      });
-    } else if (diffInDays < 7) {
-      return `${diffInDays} дн. назад`;
-    } else {
-      return date.toLocaleDateString('ru-RU', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-      });
-    }
-  }
-
-  /**
-   * Проверка доступности сервера
-   */
-  async checkServerHealth() {
+  async checkConnection() {
     try {
-      const response = await fetch(`${this.baseURL.replace('/api', '')}/_health`);
-      return response.ok;
+      await this.get('/health');
+      return true;
     } catch (error) {
       return false;
     }
   }
 
   /**
-   * Закрытие соединений
+   * Опрос статуса конвертации
    */
-  disconnect() {
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
-    }
-    this.eventListeners.clear();
+  async pollConversionStatus(modelId, onUpdate, maxAttempts = 60) {
+    let attempts = 0;
+    
+    const poll = async () => {
+      try {
+        const status = await this.getConversionStatus(modelId);
+        
+        if (onUpdate) {
+          onUpdate(status);
+        }
+        
+        // Если конвертация завершена или произошла ошибка
+        if (status.model && (status.model.status === 'converted' || status.model.status === 'error')) {
+          return status;
+        }
+        
+        // Если достигнуто максимальное количество попыток
+        if (attempts >= maxAttempts) {
+          throw new Error('Время ожидания конвертации истекло');
+        }
+        
+        // Ждем 2 секунды перед следующим запросом
+        setTimeout(() => {
+          attempts++;
+          poll();
+        }, 2000);
+        
+      } catch (error) {
+        console.error('❌ Ошибка опроса статуса конвертации:', error);
+        if (onUpdate) {
+          onUpdate({ error: error.message });
+        }
+      }
+    };
+    
+    // Начинаем опрос
+    poll();
   }
 }
 
-// Создаем глобальный экземпляр API
-window.api = new API();
-
-// Экспортируем для использования в модулях
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = API;
-}
+// Экспорт по умолчанию
+export default API;

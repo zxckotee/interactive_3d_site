@@ -8,6 +8,23 @@ const router = express.Router();
  * GET /api/models
  * Получить список всех загруженных и сконвертированных моделей
  */
+/**
+ * GET /api/health
+ * Проверка работоспособности сервера
+ */
+router.get('/health', (req, res) => {
+  res.json({
+    success: true,
+    message: 'Сервер работает',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime()
+  });
+});
+
+/**
+ * GET /api/models
+ * Получить список всех загруженных и сконвертированных моделей
+ */
 router.get('/models', async (req, res) => {
   try {
     const modelsInfoPath = path.join(__dirname, '..', '..', 'uploads', 'models.json');
@@ -15,41 +32,46 @@ router.get('/models', async (req, res) => {
     if (await fs.pathExists(modelsInfoPath)) {
       const modelsData = await fs.readJson(modelsInfoPath);
       
-      // Фильтруем только успешно сконвертированные модели
-      const convertedModels = modelsData.filter(model => model.status === 'converted');
+      // Возвращаем все модели с их статусами
+      const processedModels = [];
       
-      // Проверяем существование файлов
-      const validModels = [];
-      
-      for (const model of convertedModels) {
-        const fullPath = path.join(__dirname, '..', '..', 'uploads', 'converted', `${model.id}.fbx`);
-        
-        if (await fs.pathExists(fullPath)) {
-          const stats = await fs.stat(fullPath);
-          
-          validModels.push({
-            id: model.id,
-            originalName: model.originalName,
-            uploadedAt: model.uploadedAt,
-            convertedPath: model.convertedPath,
-            originalSize: model.originalSize,
-            convertedSize: model.convertedSize || stats.size,
-            isDemo: model.isDemo || false,
-            lastModified: stats.mtime.toISOString()
-          });
+      for (const model of modelsData) {
+        let modelInfo = {
+          id: model.id,
+          name: model.originalName || `model_${model.id}`,
+          originalName: model.originalName,
+          status: model.status,
+          createdAt: model.uploadedAt,
+          size: model.originalSize || 0
+        };
+
+        // Добавляем дополнительную информацию для сконвертированных моделей
+        if (model.status === 'converted') {
+          const convertedPath = path.join(__dirname, '..', '..', 'uploads', 'converted', `${model.id}.fbx`);
+          if (await fs.pathExists(convertedPath)) {
+            const stats = await fs.stat(convertedPath);
+            modelInfo.convertedName = `${model.id}.fbx`;
+            modelInfo.convertedSize = stats.size;
+            modelInfo.lastModified = stats.mtime.toISOString();
+          } else {
+            // Файл не существует, помечаем как ошибку
+            modelInfo.status = 'error';
+          }
         }
+
+        processedModels.push(modelInfo);
       }
       
       res.json({
         success: true,
-        models: validModels,
-        count: validModels.length
+        data: processedModels,
+        count: processedModels.length
       });
       
     } else {
       res.json({
         success: true,
-        models: [],
+        data: [],
         count: 0,
         message: 'Пока нет загруженных моделей'
       });
